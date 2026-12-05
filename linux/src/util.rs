@@ -40,6 +40,8 @@ pub fn provider_markup(id: &str, full: bool) -> String {
 pub fn source_label(source: &str) -> String {
     if let Some(c) = source.strip_prefix("tg:") {
         format!("@{c}")
+    } else if let Some(c) = source.strip_prefix("site:") {
+        c.to_string()
     } else if source == "local" {
         "本地索引".into()
     } else {

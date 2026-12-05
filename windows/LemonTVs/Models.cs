@@ -81,6 +81,7 @@ internal static class Fmt
     {
         if (source == "local") return "本地索引";
         if (source.StartsWith("tg:", StringComparison.Ordinal)) return "@" + source.Substring(3);
+        if (source.StartsWith("site:", StringComparison.Ordinal)) return source.Substring(5);
         return source;
     }
 

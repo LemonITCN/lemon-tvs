@@ -215,6 +215,7 @@ enum Fmt {
     static func source(_ s: String) -> String {
         if s == "local" || s.isEmpty { return "本地索引" }
         if s.hasPrefix("tg:") { return "@" + s.dropFirst(3) }
+        if s.hasPrefix("site:") { return String(s.dropFirst(5)) }
         return s
     }
 }
