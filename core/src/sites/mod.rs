@@ -2,7 +2,7 @@
 //!
 //! 新增一个网站：
 //! 1. 在本目录建 `<id>.rs`，实现 [`Site`]（只用 crate::net 发请求，crate::links 解析链接）；
-//! 2. 在下面 `mod` 列表和 [`ALL`] 里各加一行；
+//! 2. 在所在组目录 bN/mod.rs 里加 `mod <id>;` 并把实例加进 `SITES`；
 //! 3. 在 tests 里加一个 `#[ignore]` 的联网测试，`cargo test -p lemon-tvs-core sites:: -- --ignored --nocapture` 实测。
 //!
 //! 约定：
@@ -53,9 +53,14 @@ impl Hit {
     }
 }
 
-// ---- 网站列表（mod 与 ALL 保持一致） ----
+// ---- 网站列表：分 4 组，每组目录 bN/ 的 mod.rs 导出 SITES ----
+mod b1;
+mod b2;
+mod b3;
+mod b4;
 
-pub static ALL: &[&dyn Site] = &[];
+pub static ALL: LazyLock<Vec<&'static dyn Site>> =
+    LazyLock::new(|| [b1::SITES, b2::SITES, b3::SITES, b4::SITES].concat());
 
 pub fn find(id: &str) -> Option<&'static dyn Site> {
     ALL.iter().copied().find(|s| s.id() == id)
