@@ -84,6 +84,8 @@ const TOOLS: &[Tool] = &[
     Tool { name: "set_channel_enabled", method: "channels.set_enabled", title: "启用/停用频道", description: "启用或停用一个搜索频道。", schema: || obj(json!({"id": {"type": "string"}, "enabled": {"type": "boolean"}}), &["id", "enabled"]), read_only: false },
     Tool { name: "test_channel", method: "channels.test", title: "测试频道", description: "读取一次频道公开预览，确认能访问（顺便把最新消息加入本地索引）。", schema: channel_id, read_only: false },
     Tool { name: "reset_channels", method: "channels.reset", title: "恢复默认频道", description: "删除全部频道并恢复内置的默认频道列表。", schema: empty, read_only: false },
+    Tool { name: "list_sites", method: "sites.list", title: "网站来源", description: "列出内置的影视 / 网盘搜索网站来源及是否启用。", schema: empty, read_only: true },
+    Tool { name: "set_site_enabled", method: "sites.set_enabled", title: "启用/停用网站来源", description: "启用或停用一个网站来源（id 见 list_sites）。", schema: || obj(json!({"id": {"type": "string"}, "enabled": {"type": "boolean"}}), &["id", "enabled"]), read_only: false },
     Tool { name: "get_settings", method: "settings.get", title: "读取设置", description: "读取网络代理（system / none / custom）、结果上限等设置，以及当前识别到的系统代理与实际生效的代理。", schema: empty, read_only: true },
     Tool {
         name: "update_settings",

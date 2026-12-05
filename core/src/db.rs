@@ -11,8 +11,25 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::Mutex;
 
-pub const DEFAULT_CHANNELS: &[&str] =
-    &["tgsearchers7", "QuarkFree", "BooksRealm", "KaiPanshare", "wpan8", "Quark_Movies", "yunpanxunlei", "Aliyun_4K_Movies"];
+/// 默认搜索频道（取自 fish2018/pansou 的推荐配置，MIT；去掉了已不能公开预览的）
+pub const DEFAULT_CHANNELS: &[&str] = &[
+    "tgsearchers7", "Aliyun_4K_Movies", "yunpanx", "yp123pan", "yunpanxunlei", "tianyifc", "peccxinpd",
+    "gotopan", "PanjClub", "baicaoZY", "MCPH02", "MCPH03", "bdwpzhpd", "Q66Share", "ucwpzy", "shareAliyun",
+    "Quark_Movies", "XiangxiuNBB", "ucquark", "xx123pan", "yingshifenxiang123", "zyfb123", "Lsp115",
+    "taoxgzy", "Channel_Shares_115", "vip115hot", "wp123zy", "yunpan139", "yunpan189", "yunpanuc",
+    "yydf_hzl", "leoziyuan", "yoyokuakeduanju", "TG654TG", "QukanMovie", "yeqingjie_GJG666",
+    "movielover8888_film3", "Baidu_netdisk", "D_wusun", "FLMdongtianfudi", "KaiPanshare", "rjyxfx",
+    "PikPak_Share_Channel", "newproductsourcing", "QuarkFree", "yunpanNB", "kkdj001", "xxzlzn",
+    "pxyunpanxunlei", "jxwpzy", "kuakedongman", "xiangnikanj", "solidsexydoll", "guoman4K", "zdqxm",
+    "kduanju", "cilidianying", "CBduanju", "SharePanFilms", "dzsgx", "BooksRealm", "douerpan",
+    "Netdisk_Movies", "yunpanquark", "ciliziyuanku", "jzmm_123pan", "wpan8", "mqte5", "regengguangya",
+    "regeng115", "regeng123", "yy80986098", "pan_guangya", "guangyapan_episode", "guangya_hdhive",
+    "guangyapindao", "quark_res", "dianying4k", "tgbokee", "ucshare", "gokuapan", "WFYSFX03", "gimy100",
+    "gimy115iso", "fcij5", "xvth5", "xuexiziliaobaibaoku", "phzvip", "jdbigdiscount", "youxigs",
+    "zhoulanziyuan", "seedhub_pro", "jnjy_5", "xxziliao", "wpzyk", "jpnd5", "XunLeiPinDao", "a123fxme",
+    "WPpindao", "kuyupan", "djya5", "zh_vip", "guangyaya2026", "alyp_17362", "baidyunpan", "yunpans",
+    "rbzhwpzy", "Panzi88com",
+];
 
 pub struct Db {
     conn: Mutex<Connection>,
@@ -142,6 +159,16 @@ impl Db {
         )
         .map_err(e)?;
         let db = Db { conn: Mutex::new(conn), key };
+        // 2026-12：默认频道从 8 个扩到 100 多个，老用户升级时补上新增的（用户删过的不会再加回来：只补一次）
+        if db.get_setting("initialized").is_some() && db.get_setting("channels_v2").is_none() {
+            {
+                let c = db.conn.lock().unwrap();
+                for id in DEFAULT_CHANNELS {
+                    let _ = c.execute("INSERT OR IGNORE INTO channels(id,name) VALUES(?1,?1)", params![id]);
+                }
+            }
+            db.set_setting("channels_v2", &Value::Bool(true))?;
+        }
         if db.get_setting("initialized").is_none() {
             {
                 let c = db.conn.lock().unwrap();
@@ -150,6 +177,7 @@ impl Db {
                 }
             }
             db.set_setting("initialized", &Value::Bool(true))?;
+            db.set_setting("channels_v2", &Value::Bool(true))?;
         }
         Ok(db)
     }

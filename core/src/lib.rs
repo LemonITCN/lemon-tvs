@@ -7,6 +7,7 @@ pub mod delivery;
 pub mod links;
 pub mod mcp;
 pub mod net;
+pub mod sites;
 pub mod telegram;
 pub mod util;
 
@@ -180,29 +181,55 @@ impl Core {
         }
         let local: Vec<Resource> = self.db.search_local(q, limit).into_iter().filter(|r| keep(r)).collect();
         on_batch("local", clean(local), None);
-        let channels = self.db.channels(true);
-        net::map_concurrent(&channels, 4, |ch| {
+        // 频道与网站一起并发
+        enum Job {
+            Tg(String),
+            Site(&'static dyn sites::Site),
+        }
+        let disabled = self.disabled_sites();
+        let mut jobs: Vec<Job> = self.db.channels(true).into_iter().map(|c| Job::Tg(c.id)).collect();
+        if !q.is_empty() {
+            jobs.extend(sites::ALL.iter().copied().filter(|s| !disabled.iter().any(|d| d == s.id())).map(Job::Site));
+        }
+        net::map_concurrent(&jobs, 16, |job| {
             if cancel.load(Ordering::Relaxed) {
                 return;
             }
-            let source = format!("tg:{}", ch.id);
-            match telegram::search_channel(self, &ch.id, q) {
+            let (source, result) = match job {
+                Job::Tg(id) => (format!("tg:{id}"), telegram::search_channel(self, id, q)),
+                Job::Site(site) => (
+                    format!("site:{}", site.id()),
+                    sites::search_site(*site, q).map(|cands| {
+                        self.db.save_candidates(&cands).into_iter().filter(|r| telegram::matches_query(&r.title, &r.note, q)).collect()
+                    }),
+                ),
+            };
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
+            match result {
                 Ok(items) => {
+                    let items: Vec<Resource> = items.into_iter().filter(|r| keep(r)).collect();
+                    let items = clean(items);
                     if !cancel.load(Ordering::Relaxed) {
-                        let items: Vec<Resource> = items.into_iter().filter(|r| keep(r)).collect();
-                        let items = clean(items);
-                        if !cancel.load(Ordering::Relaxed) {
-                            on_batch(&source, items, None)
-                        }
+                        on_batch(&source, items, None)
                     }
                 }
-                Err(e) => {
-                    if !cancel.load(Ordering::Relaxed) {
-                        on_batch(&source, vec![], Some(e))
-                    }
-                }
+                Err(e) => on_batch(&source, vec![], Some(e)),
             }
         });
+    }
+
+    fn disabled_sites(&self) -> Vec<String> {
+        self.db.get_setting("sites_disabled").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+    }
+
+    fn sites_list(&self) -> Value {
+        let disabled = self.disabled_sites();
+        json!(sites::ALL
+            .iter()
+            .map(|s| json!({"id": s.id(), "name": s.name(), "home": s.home(), "enabled": !disabled.iter().any(|d| d == s.id())}))
+            .collect::<Vec<_>>())
     }
 
     /// 阻塞式搜索：合并去重，按更新时间倒序
@@ -363,6 +390,22 @@ impl Core {
                 }
                 telegram::clear_cache();
                 Ok(json!(self.db.channels(false)))
+            }
+            "sites.list" => Ok(self.sites_list()),
+            "sites.set_enabled" => {
+                let id = need_str(p, "id")?;
+                if sites::find(id).is_none() {
+                    return Err(format!("没有这个网站来源：{id}"));
+                }
+                let en = p["enabled"].as_bool().ok_or("缺少参数 enabled")?;
+                let mut d = self.disabled_sites();
+                d.retain(|x| x != id);
+                if !en {
+                    d.push(id.to_string());
+                }
+                self.db.set_setting("sites_disabled", &json!(d))?;
+                sites::clear_cache();
+                Ok(self.sites_list())
             }
             "settings.get" => Ok(self.settings()),
             "settings.set" => self.update_settings(p),
