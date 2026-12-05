@@ -11,12 +11,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         main.showWindow(nil)
         main.layoutTrafficLights()
         NSApp.activate(ignoringOtherApps: true)
-        // 启动顺序：ltv_init → 注册事件回调（在 start 里）→ mcp.autostart
+        // 启动顺序：ltv_init → 注册事件回调（在 start 里）→ mcp.autostart → update.autostart
         Kernel.shared.start(dataDir: nil) { [weak self] r in
             guard let self else { return }
             switch r {
             case .success:
                 Kernel.shared.call("mcp.autostart")
+                Kernel.shared.call("update.autostart") { r in
+                    if case .success(let v) = r, let d = v as? JSON { UpdateState.shared.apply(d) }
+                }
                 self.main.didInit()
             case .failure(let e):
                 let a = NSAlert()

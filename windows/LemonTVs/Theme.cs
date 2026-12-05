@@ -202,5 +202,6 @@ internal static class Icons
     public const string Search = "", Settings = "", Copy = "", OpenInBrowser = "", Refresh = "", Sync = "",
         Delete = "", Close = "", Info = "", Warning = "", Check = "", Link = "", Folder = "",
         Globe = "", Network = "", List = "", Cloud = "", Code = "", History = "", View = "",
-        Hide = "", Add = "", ChevronDown = "", ChevronUp = "", Message = "", Shield = "", Upload = "";
+        Hide = "", Add = "", ChevronDown = "", ChevronUp = "", Message = "", Shield = "", Upload = "",
+        Download = "\uE896", Update = "\uE777";
 }

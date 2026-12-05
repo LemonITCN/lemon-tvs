@@ -7,7 +7,7 @@ using System.Windows.Media;
 namespace LemonTVs;
 
 /// <summary>
-/// 设置窗口（docs/design.md「设置窗口」）：680×540，左侧标签 6 页。改动即时保存（文本框失焦或回车时保存），出错就地显示红字。
+/// 设置窗口（docs/design.md「设置窗口」）：680×540，左侧标签 7 页。改动即时保存（文本框失焦或回车时保存），出错就地显示红字。
 /// </summary>
 internal sealed class SettingsWindow : Window
 {
@@ -15,8 +15,11 @@ internal sealed class SettingsWindow : Window
 
     private static readonly (string Title, string Glyph)[] Pages =
     {
-        ("通用", Icons.Settings), ("网络", Icons.Globe), ("频道", Icons.List), ("我的网盘", Icons.Cloud), ("MCP", Icons.Code), ("关于", Icons.Info),
+        ("通用", Icons.Settings), ("网络", Icons.Globe), ("频道", Icons.List), ("我的网盘", Icons.Cloud), ("MCP", Icons.Code), ("更新", Icons.Update), ("关于", Icons.Info),
     };
+
+    /// <summary>「更新」页的序号（主窗口的更新提示直接打开它）</summary>
+    public const int UpdatePage = 5;
 
     private static int lastPage;
     private readonly ListBox nav = new();
@@ -27,6 +30,9 @@ internal sealed class SettingsWindow : Window
 
     // MCP 页的状态刷新
     private Action<JObj>? mcpRefresh;
+
+    // 更新页的状态刷新
+    private Action<JObj>? updateRefresh;
 
     // 我的网盘页：每块的提示（重建后保留）
     private readonly Dictionary<string, (string Text, bool Error)> driveMessages = new(StringComparer.Ordinal);
@@ -122,6 +128,7 @@ internal sealed class SettingsWindow : Window
         page = p;
         lastPage = p;
         mcpRefresh = null;
+        updateRefresh = null;
         buildSeq++;
         host.Content = p switch
         {
@@ -130,8 +137,15 @@ internal sealed class SettingsWindow : Window
             2 => ChannelsPage(),
             3 => DrivesPage(),
             4 => McpPage(),
+            5 => UpdatesPage(),
             _ => AboutPage(),
         };
+    }
+
+    /// <summary>update.status 事件</summary>
+    public void OnUpdateStatus(JObj? status)
+    {
+        if (status != null) updateRefresh?.Invoke(status);
     }
 
     /// <summary>mcp.status 事件</summary>
@@ -1071,7 +1085,382 @@ internal sealed class SettingsWindow : Window
         }
     }
 
-    // ============================ 6. 关于 ============================
+    // ============================ 6. 更新 ============================
+
+    private static string FmtSize(long n)
+    {
+        if (n <= 0) return "";
+        if (n < 1024) return n.ToString(CultureInfo.InvariantCulture) + " B";
+        double v = n / 1024.0;
+        if (v < 1024) return v.ToString("0", CultureInfo.InvariantCulture) + " KB";
+        v /= 1024.0;
+        if (v < 1024) return v.ToString("0.0", CultureInfo.InvariantCulture) + " MB";
+        return (v / 1024.0).ToString("0.00", CultureInfo.InvariantCulture) + " GB";
+    }
+
+    private UIElement UpdatesPage()
+    {
+        var seq = buildSeq;
+        JObj st = new();
+        var sp = new StackPanel();
+        // 按钮回调在页面建完后才指向本地函数（本地函数捕获的控件要先全部赋值）
+        Func<string, Task>? run = null;
+        Func<Task>? install = null;
+
+        // 标题 + i 图标（说明放悬停提示）
+        var info = Ui.Icon(Icons.Info, 13, Theme.K.Text2);
+        info.Margin = new Thickness(8, 1, 0, 10);
+        info.Cursor = Cursors.Help;
+        info.ToolTip = new ToolTip
+        {
+            MaxWidth = 320,
+            Content = new TextBlock
+            {
+                TextWrapping = TextWrapping.Wrap,
+                Text = "新版本先从官网镜像或 GitHub 下载，安装包要经官方 Ed25519 签名清单验签、SHA-256 核对一致才会安装；安装失败会保留原来的程序，原因在下次启动时显示。",
+            },
+        };
+        ToolTipService.SetInitialShowDelay(info, 200);
+        ToolTipService.SetShowDuration(info, 30000);
+        Ui.AutomationName(info, "关于自动更新");
+        sp.Children.Add(Ui.HStack(Heading("更新"), info));
+
+        // 当前版本 + 状态 + 检查更新
+        var ver = Core.Info.Str("version");
+        if (ver.Length == 0) ver = Core.Version();
+        var current = Ui.Text("当前版本 " + ver, 13);
+        var stateText = Ui.Text("", 13, Theme.K.Text2);
+        stateText.TextWrapping = TextWrapping.Wrap;
+        stateText.Margin = new Thickness(10, 0, 12, 0);
+        var checkSpinner = Ui.Spinner(13);
+        checkSpinner.Margin = new Thickness(12, 0, 0, 0);
+        Button checkBtn = null!;
+        checkBtn = Ui.Button("检查更新", () => _ = run?.Invoke("update.check"), Icons.Refresh);
+        var top = new Grid();
+        top.ColumnDefinitions.Add(Ui.Col(Ui.Auto));
+        top.ColumnDefinitions.Add(Ui.Col(Ui.Auto));
+        top.ColumnDefinitions.Add(Ui.Col(-1));
+        top.ColumnDefinitions.Add(Ui.Col(Ui.Auto));
+        top.Children.Add(Ui.At(current, 0, 0));
+        top.Children.Add(Ui.At(checkSpinner, 0, 1));
+        top.Children.Add(Ui.At(stateText, 0, 2));
+        top.Children.Add(Ui.At(checkBtn, 0, 3));
+        sp.Children.Add(top);
+        var note = new Note();
+        sp.Children.Add(note);
+
+        // 上次更新失败
+        var failText = Ui.Text("", 12.5, Theme.K.Danger);
+        failText.TextWrapping = TextWrapping.Wrap;
+        var failIcon = Ui.Icon(Icons.Warning, 13, Theme.K.Danger);
+        failIcon.VerticalAlignment = VerticalAlignment.Top;
+        failIcon.Margin = new Thickness(0, 2, 10, 0);
+        var failClose = Ui.IconButton(Icons.Close, "关闭", () => _ = run?.Invoke("update.dismiss"), 24);
+        failClose.FontSize = 9;
+        failClose.VerticalAlignment = VerticalAlignment.Top;
+        var failGrid = new Grid();
+        failGrid.ColumnDefinitions.Add(Ui.Col(Ui.Auto));
+        failGrid.ColumnDefinitions.Add(Ui.Col(-1));
+        failGrid.ColumnDefinitions.Add(Ui.Col(Ui.Auto));
+        failGrid.Children.Add(Ui.At(failIcon, 0, 0));
+        failGrid.Children.Add(Ui.At(failText, 0, 1));
+        failGrid.Children.Add(Ui.At(failClose, 0, 2));
+        var failBar = new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(12, 8, 6, 8), Margin = new Thickness(0, 14, 0, 0), Child = failGrid, Visibility = Visibility.Collapsed };
+        failBar.SetResourceReference(Border.BorderBrushProperty, Theme.K.Danger);
+        sp.Children.Add(failBar);
+
+        // 新版本卡片
+        var cardBody = new StackPanel();
+        var newTitle = Ui.Text("", 14, Theme.K.Text, FontWeights.SemiBold);
+        var newDate = Ui.Text("", 12.5, Theme.K.Text2);
+        newDate.Margin = new Thickness(10, 1, 0, 0);
+        cardBody.Children.Add(Ui.HStack(newTitle, newDate));
+        var notes = new TextBox
+        {
+            IsReadOnly = true,
+            IsReadOnlyCaretVisible = false,
+            TextWrapping = TextWrapping.Wrap,
+            AcceptsReturn = true,
+            BorderThickness = new Thickness(0),
+            Background = Brushes.Transparent,
+            Padding = new Thickness(0),
+            MaxHeight = 150,
+            MinHeight = 0,
+            FontSize = 12.5,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Margin = new Thickness(0, 10, 0, 0),
+        };
+        Ui.AutomationName(notes, "更新说明");
+        cardBody.Children.Add(notes);
+
+        // 操作区：下载 / 进度 / 重启并安装 / 安装命令 / 不能在线安装的原因
+        var downloadBtn = Ui.Button("下载更新", () => _ = run?.Invoke("update.download"), Icons.Download, primary: true);
+        var downloadErr = Ui.Text("", 12.5, Theme.K.Danger);
+        downloadErr.TextWrapping = TextWrapping.Wrap;
+        downloadErr.Margin = new Thickness(12, 0, 0, 0);
+        var downloadRow = new Grid { Margin = new Thickness(0, 14, 0, 0) };
+        downloadRow.ColumnDefinitions.Add(Ui.Col(Ui.Auto));
+        downloadRow.ColumnDefinitions.Add(Ui.Col(-1));
+        downloadRow.Children.Add(Ui.At(downloadBtn, 0, 0));
+        downloadRow.Children.Add(Ui.At(downloadErr, 0, 1));
+
+        var progress = new ProgressBar { Minimum = 0, Maximum = 1, VerticalAlignment = VerticalAlignment.Center };
+        var progressText = Ui.Text("", 12.5, Theme.K.Text2);
+        progressText.Margin = new Thickness(12, 0, 12, 0);
+        progressText.FontFamily = Theme.MonoFont;
+        var cancelBtn = Ui.Button("取消", () => _ = run?.Invoke("update.cancel"), Icons.Close);
+        var progressRow = new Grid { Margin = new Thickness(0, 14, 0, 0) };
+        progressRow.ColumnDefinitions.Add(Ui.Col(-1));
+        progressRow.ColumnDefinitions.Add(Ui.Col(Ui.Auto));
+        progressRow.ColumnDefinitions.Add(Ui.Col(Ui.Auto));
+        progressRow.Children.Add(Ui.At(progress, 0, 0));
+        progressRow.Children.Add(Ui.At(progressText, 0, 1));
+        progressRow.Children.Add(Ui.At(cancelBtn, 0, 2));
+
+        Button installBtn = null!;
+        installBtn = Ui.Button("重启并安装", () => _ = install?.Invoke(), Icons.Update, primary: true);
+        installBtn.HorizontalAlignment = HorizontalAlignment.Left;
+        installBtn.Margin = new Thickness(0, 14, 0, 0);
+
+        var manualPanel = new StackPanel { Margin = new Thickness(0, 12, 0, 0), Visibility = Visibility.Collapsed };
+        var manualMsg = Label("");
+        var manualCmd = Ui.ReadOnlyText("", wrap: true, mono: true, size: 12.5);
+        Ui.AutomationName(manualCmd, "安装命令");
+        var manualCmdBox = new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(10, 8, 10, 8), Child = manualCmd };
+        manualCmdBox.SetResourceReference(Border.BorderBrushProperty, Theme.K.Line);
+        manualCmdBox.SetResourceReference(Border.BackgroundProperty, Theme.K.Input);
+        Button copyCmd = null!;
+        copyCmd = Ui.Button("复制命令", () => CopyWithFeedback(copyCmd, manualCmd.Text), Icons.Copy);
+        copyCmd.HorizontalAlignment = HorizontalAlignment.Left;
+        copyCmd.Margin = new Thickness(0, 8, 0, 0);
+        manualPanel.Children.Add(manualMsg);
+        manualPanel.Children.Add(manualCmdBox);
+        manualPanel.Children.Add(copyCmd);
+
+        var reasonText = Ui.Text("", 12.5, Theme.K.Text2);
+        reasonText.TextWrapping = TextWrapping.Wrap;
+        var openPage = Ui.Link("打开下载页", () => Ui.OpenUrl(st.Str("release_url", "https://github.com/LemonITCN/lemon-tvs/releases")), 12.5);
+        openPage.HorizontalAlignment = HorizontalAlignment.Left;
+        openPage.Margin = new Thickness(0, 4, 0, 0);
+        var reasonPanel = new StackPanel { Margin = new Thickness(0, 14, 0, 0) };
+        reasonPanel.Children.Add(reasonText);
+        reasonPanel.Children.Add(openPage);
+
+        cardBody.Children.Add(downloadRow);
+        cardBody.Children.Add(progressRow);
+        cardBody.Children.Add(installBtn);
+        cardBody.Children.Add(manualPanel);
+        cardBody.Children.Add(reasonPanel);
+        var card = Ui.Card(cardBody, new Thickness(16, 14, 16, 16));
+        card.Margin = new Thickness(0, 16, 0, 0);
+        card.Visibility = Visibility.Collapsed;
+        sp.Children.Add(card);
+
+        // 自动检查
+        var auto = Ui.Styled(new CheckBox { Content = "自动检查更新", Margin = new Thickness(0, 22, 0, 0), ToolTip = "启动后与之后每天检查一次" }, Styles.Switch);
+        sp.Children.Add(auto);
+        var autoNote = new Note();
+        sp.Children.Add(autoNote);
+        var autoLoading = true;
+        auto.Click += async (_, _) =>
+        {
+            if (autoLoading) return;
+            try
+            {
+                var s = await Core.CallObj("settings.set", Json.O("update_auto_check", auto.IsChecked == true));
+                if (Stale(seq)) return;
+                auto.IsChecked = s.Bool("update_auto_check", auto.IsChecked == true);
+                autoNote.Hide();
+            }
+            catch (CoreException e)
+            {
+                if (!Stale(seq)) autoNote.Error(e.Message);
+            }
+        };
+
+        var installing = false;
+        updateRefresh = s =>
+        {
+            if (Stale(seq)) return;
+            st = s;
+            Render();
+        };
+        run = Run;
+        install = Install;
+        _ = Load();
+        return Scroll(sp);
+
+        void Render()
+        {
+            var checking = st.Bool("checking");
+            Ui.Spin(checkSpinner, checking);
+            checkBtn.IsEnabled = !checking;
+            var latest = st.Str("latest");
+            var available = st.Bool("available") && latest.Length > 0;
+            var err = st.StrOrNull("error");
+            if (checking) stateText.Text = "正在检查…";
+            else if (!string.IsNullOrEmpty(err)) stateText.Text = "检查失败：" + err;
+            else if (available) stateText.Text = "发现新版本 " + latest;
+            else if (st.StrOrNull("checked_at") != null || latest.Length > 0) stateText.Text = "已是最新版本";
+            else stateText.Text = "";
+            stateText.SetResourceReference(TextBlock.ForegroundProperty, !checking && !string.IsNullOrEmpty(err) ? Theme.K.Danger : available ? Theme.K.Accent : Theme.K.Text2);
+            var checkedAt = Fmt.DateTimeShort(st.StrOrNull("checked_at"));
+            stateText.ToolTip = checkedAt.Length > 0 ? "上次检查 " + checkedAt : null;
+
+            var last = st.Obj("last_result");
+            if (last != null && !last.Bool("ok"))
+            {
+                var to = last.Str("to");
+                failText.Text = "上次更新" + (to.Length > 0 ? "到 " + to : "") + " 没有完成：" + last.Str("message", "原因不明");
+                failBar.Visibility = Visibility.Visible;
+            }
+            else failBar.Visibility = Visibility.Collapsed;
+
+            if (!available)
+            {
+                card.Visibility = Visibility.Collapsed;
+                return;
+            }
+            card.Visibility = Visibility.Visible;
+            newTitle.Text = "版本 " + latest;
+            newDate.Text = Fmt.Date(st.StrOrNull("published_at"));
+            var notesText = st.Str("notes").Trim();
+            notes.Text = notesText;
+            notes.Visibility = notesText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            var canInstall = st.Bool("can_install");
+            var dl = st.Obj("download") ?? new JObj();
+            var state = dl.Str("state", "idle");
+            var manual = st.Str("action") == "manual";
+            downloadRow.Visibility = progressRow.Visibility = installBtn.Visibility = Visibility.Collapsed;
+            reasonPanel.Visibility = Visibility.Collapsed;
+            if (!canInstall)
+            {
+                manualPanel.Visibility = Visibility.Collapsed;
+                reasonText.Text = st.Str("reason", "这台电脑不能在线更新");
+                reasonPanel.Visibility = Visibility.Visible;
+                return;
+            }
+            switch (state)
+            {
+                case "downloading":
+                    var done = dl.Long("done");
+                    var total = dl.Long("total", st.Long("size"));
+                    progress.IsIndeterminate = false;
+                    progress.Value = total > 0 ? Math.Min(1.0, (double)done / total) : 0;
+                    progressText.Text = FmtSize(done) + (total > 0 ? " / " + FmtSize(total) : "");
+                    if (done <= 0) progressText.Text = "正在连接…";
+                    progressRow.Visibility = Visibility.Visible;
+                    manualPanel.Visibility = Visibility.Collapsed;
+                    break;
+                case "ready":
+                    installBtn.Visibility = Visibility.Visible;
+                    ((TextBlock)((StackPanel)installBtn.Content).Children[1]).Text = manual ? "安装" : "重启并安装";
+                    installBtn.IsEnabled = !installing;
+                    break;
+                default:
+                    var size = FmtSize(st.Long("size"));
+                    ((TextBlock)((StackPanel)downloadBtn.Content).Children[1]).Text = "下载更新" + (size.Length > 0 ? "（" + size + "）" : "");
+                    downloadErr.Text = state == "failed" ? dl.Str("error", "下载失败") : "";
+                    downloadRow.Visibility = Visibility.Visible;
+                    manualPanel.Visibility = Visibility.Collapsed;
+                    break;
+            }
+        }
+
+        async Task Load()
+        {
+            try
+            {
+                var s = await Core.CallObj("settings.get");
+                if (Stale(seq)) return;
+                auto.IsChecked = s.Bool("update_auto_check", true);
+                autoLoading = false;
+            }
+            catch (CoreException e)
+            {
+                autoNote.Error(e.Message);
+            }
+            try
+            {
+                var s = await Core.CallObj("update.status");
+                if (Stale(seq)) return;
+                st = s;
+                Render();
+            }
+            catch (CoreException e)
+            {
+                if (!Stale(seq)) note.Error(e.Message);
+            }
+        }
+
+        async Task Run(string method)
+        {
+            note.Hide();
+            if (method == "update.check")
+            {
+                checkBtn.IsEnabled = false;
+                Ui.Spin(checkSpinner, true);
+                stateText.Text = "正在检查…";
+                stateText.SetResourceReference(TextBlock.ForegroundProperty, Theme.K.Text2);
+            }
+            try
+            {
+                var s = await Core.CallObj(method);
+                if (Stale(seq)) return;
+                st = s;
+                Render();
+            }
+            catch (CoreException e)
+            {
+                if (Stale(seq)) return;
+                note.Error(e.Message);
+                try
+                {
+                    st = await Core.CallObj("update.status");
+                    if (!Stale(seq)) Render();
+                }
+                catch (CoreException) { }
+            }
+        }
+
+        async Task Install()
+        {
+            if (installing) return;
+            installing = true;
+            installBtn.IsEnabled = false;
+            note.Hide();
+            try
+            {
+                var r = await Core.CallObj("update.install");
+                var action = r.Str("action");
+                if (action == "quit")
+                {
+                    // 替换程序在等本进程退出，装好后会重新打开
+                    App.QuitForUpdate();
+                    return;
+                }
+                if (Stale(seq)) return;
+                if (action == "manual")
+                {
+                    manualMsg.Text = r.Str("message", "安装包已下载并校验，请在终端里运行下面的命令完成更新。");
+                    manualCmd.Text = r.Str("command");
+                    manualPanel.Visibility = Visibility.Visible;
+                }
+            }
+            catch (CoreException e)
+            {
+                if (!Stale(seq)) note.Error(e.Message);
+            }
+            finally
+            {
+                installing = false;
+                if (!Stale(seq)) installBtn.IsEnabled = true;
+            }
+        }
+    }
+
+    // ============================ 7. 关于 ============================
 
     private UIElement AboutPage()
     {

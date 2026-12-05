@@ -134,6 +134,7 @@ const TOOLS: &[Tool] = &[
     Tool { name: "clear_search_history", method: "history.clear", title: "清除搜索历史", description: "清除全部搜索历史，或只删除一个关键词。", schema: || obj(json!({"keyword": {"type": "string"}}), &[]), read_only: false },
     Tool { name: "index_stats", method: "index.stats", title: "本地索引统计", description: "本地索引里的资源总数及各网盘数量。", schema: empty, read_only: true },
     Tool { name: "clear_index", method: "index.clear", title: "清空本地索引", description: "清空本地资源索引（不影响频道、设置与网盘账号）。", schema: empty, read_only: false },
+    Tool { name: "check_update", method: "update.check", title: "检查更新", description: "检查柠檬影视库有没有新版本（同时查官网镜像与 GitHub），返回当前版本、最新版本、更新说明与能否在线安装。只检查，不下载也不安装。", schema: empty, read_only: true },
     Tool { name: "app_info", method: "app.info", title: "程序信息", description: "程序版本、数据目录、支持的网盘列表。", schema: empty, read_only: true },
 ];
 

@@ -1,7 +1,7 @@
 import AppKit
 
 enum SettingsTab: String, CaseIterable {
-    case general, network, channels, drives, mcp, about
+    case general, network, channels, drives, mcp, update, about
 
     var title: String {
         switch self {
@@ -10,6 +10,7 @@ enum SettingsTab: String, CaseIterable {
         case .channels: return "频道"
         case .drives: return "我的网盘"
         case .mcp: return "MCP"
+        case .update: return "更新"
         case .about: return "关于"
         }
     }
@@ -21,12 +22,13 @@ enum SettingsTab: String, CaseIterable {
         case .channels: return "dot.radiowaves.left.and.right"
         case .drives: return "externaldrive"
         case .mcp: return "point.3.connected.trianglepath.dotted"
+        case .update: return "arrow.down.circle"
         case .about: return "info.circle"
         }
     }
 }
 
-/// 设置窗口：680×540，偏好设置式工具栏 6 个标签。改动即时保存。
+/// 设置窗口：680×540，偏好设置式工具栏 7 个标签。改动即时保存。
 final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowDelegate {
     var onChanged: (() -> Void)?
     private var panes: [SettingsTab: SettingsPane] = [:]
@@ -67,6 +69,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSW
         case .channels: p = ChannelsPane()
         case .drives: p = DrivesPane()
         case .mcp: p = MCPPane()
+        case .update: p = UpdatePane()
         case .about: p = AboutPane()
         }
         p.onChanged = { [weak self] in self?.onChanged?() }

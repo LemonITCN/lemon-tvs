@@ -305,6 +305,18 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         for t in SettingsTab.allCases {
             settings.select(t)
             waitIdle()
+            if t == .update {
+                // 更新页：用一份示例状态把新版本卡片、下载进度与上次失败都画出来
+                UpdateState.shared.apply([
+                    "current": "1.0.20", "latest": "1.0.21", "available": true, "checking": false,
+                    "checked_at": "2026-12-05T06:00:00.000Z", "published_at": "2026-12-05T05:00:00Z",
+                    "notes": "- 新增客户端自动更新\n- 修复若干问题", "can_install": true, "action": "restart", "size": 12_345_678,
+                    "release_url": "https://github.com/LemonITCN/lemon-tvs/releases", "auto_check": true,
+                    "download": ["state": "downloading", "done": 4_000_000, "total": 12_345_678],
+                    "last_result": ["ok": false, "from": "1.0.19", "to": "1.0.20", "message": "新版本的代码签名与当前程序不是同一签名身份"],
+                ])
+                waitIdle()
+            }
             snap(settings.window!, "settings-\(t.rawValue)-\(suffix)")
         }
         settings.window?.orderOut(nil)

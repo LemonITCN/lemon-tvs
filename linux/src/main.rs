@@ -55,6 +55,12 @@ fn main() -> glib::ExitCode {
             selftest::start(app, main, dir.clone());
         } else {
             kernel::call("mcp.autostart", serde_json::json!({}), |_| {});
+            let w = std::rc::Rc::downgrade(&main);
+            kernel::call("update.autostart", serde_json::json!({}), move |r| {
+                if let (Some(m), Ok(v)) = (w.upgrade(), r) {
+                    m.on_update_status(&v);
+                }
+            });
             main.present();
         }
     });

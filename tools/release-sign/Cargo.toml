@@ -1,0 +1,15 @@
+[package]
+name = "lemon-tvs-release-sign"
+description = "发布签名工具：用 Ed25519 给 Release 的 SHA256SUMS 签名（CI 用）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "release-sign"
+path = "src/main.rs"
+
+[dependencies]
+ed25519-dalek = "2"
+base64 = "0.22"

@@ -59,11 +59,11 @@ internal sealed class App : Application
         var w = new MainWindow();
         MainWindow = w;
         w.Show();
-        // 启动顺序（docs/api.md）：ltv_init → 注册事件回调 → mcp.autostart
-        _ = AutostartMcp();
+        // 启动顺序（docs/api.md）：ltv_init → 注册事件回调 → mcp.autostart → update.autostart
+        _ = Autostart(w);
     }
 
-    private static async Task AutostartMcp()
+    private static async Task Autostart(global::LemonTVs.MainWindow w)
     {
         try
         {
@@ -73,6 +73,37 @@ internal sealed class App : Application
         {
             Log("MCP 自动启动失败：" + e.Message);
         }
+        try
+        {
+            // 启动后与之后每天自动检查一次更新（设置里可关）；结果里带着上次更新失败的原因
+            var st = await Core.CallObj("update.autostart").ConfigureAwait(true);
+            w.OnUpdateStatus(st);
+        }
+        catch (Exception e)
+        {
+            Log("自动检查更新启动失败：" + e.Message);
+        }
+    }
+
+    /// <summary>update.install 返回 quit：替换程序在等本进程退出，立即退出（不能被任何窗口拦住）</summary>
+    public static void QuitForUpdate()
+    {
+        try
+        {
+            Core.Shutdown();
+            Current?.Shutdown(0);
+        }
+        catch (Exception e)
+        {
+            Log("退出失败：" + e.Message);
+        }
+        // Shutdown 是异步的（等消息循环结束），保险起见稍后强制结束进程
+        var t = new Thread(() =>
+        {
+            Thread.Sleep(1500);
+            Environment.Exit(0);
+        }) { IsBackground = true };
+        t.Start();
     }
 
     protected override void OnExit(ExitEventArgs e)

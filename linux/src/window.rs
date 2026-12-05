@@ -58,6 +58,10 @@ pub struct Main {
     status_label: gtk::Label,
     status_err: gtk::Button,
     status_err_box: gtk::Box,
+    update_pill: gtk::Button,
+    /// 本次运行已提示过（点过）的更新：「v:<版本>」或「fail:<版本>」
+    update_seen: RefCell<String>,
+    update_key: RefCell<String>,
     toast: gtk::Revealer,
     toast_label: gtk::Label,
     toast_gen: Cell<u64>,
@@ -223,6 +227,15 @@ impl Main {
         statusbar.append(&status_spinner);
         statusbar.append(&status_label);
         statusbar.append(&status_err);
+        let status_spacer = util::hbox(0);
+        status_spacer.set_hexpand(true);
+        statusbar.append(&status_spacer);
+        let update_pill = gtk::Button::new();
+        update_pill.add_css_class("update-pill");
+        update_pill.set_valign(gtk::Align::Center);
+        update_pill.set_focus_on_click(false);
+        update_pill.set_visible(false);
+        statusbar.append(&update_pill);
 
         let content = util::vbox(0);
         content.append(&filterbar);
@@ -275,6 +288,9 @@ impl Main {
             status_label,
             status_err,
             status_err_box,
+            update_pill,
+            update_seen: RefCell::new(String::new()),
+            update_key: RefCell::new(String::new()),
             toast,
             toast_label,
             toast_gen: Cell::new(0),
@@ -289,6 +305,16 @@ impl Main {
         // 筛选状态与闭包共用
         FILTER_CELL.with(|c| *c.borrow_mut() = Some(st_filter));
 
+        {
+            let w = Rc::downgrade(&m);
+            m.update_pill.connect_clicked(move |b| {
+                if let Some(m) = w.upgrade() {
+                    *m.update_seen.borrow_mut() = m.update_key.borrow().clone();
+                    b.set_visible(false);
+                    settings::open(&m, Some("update"));
+                }
+            });
+        }
         m.setup_factory(&factory);
         m.connect_signals(app, &bbtn);
         m.update_status();
@@ -872,12 +898,40 @@ impl Main {
                 }
             }
             "delivery.update" => detail::on_delivery_event(self, &ev["delivery"]),
+            "update.status" => self.on_update_status(&ev["status"]),
             "mcp.status" => {
                 if let Some(s) = self.settings_win.borrow().as_ref() {
                     s.on_mcp_status(&ev["status"]);
                 }
             }
             _ => {}
+        }
+    }
+
+    /// 更新状态：状态栏右侧的小胶囊（同一版本本次运行只提示一次），并转给设置窗口的「更新」页
+    pub fn on_update_status(&self, st: &Value) {
+        if let Some(s) = self.settings_win.borrow().as_ref() {
+            s.on_update_status(st);
+        }
+        let lr = &st["last_result"];
+        let (key, text, warn) = if lr.is_object() && !lr.b("ok") {
+            (format!("fail:{}", lr.s("to")), "更新没有完成".to_string(), true)
+        } else if st.b("available") {
+            (format!("v:{}", st.s("latest")), format!("新版本 {}", st.s("latest")), false)
+        } else {
+            (String::new(), String::new(), false)
+        };
+        *self.update_key.borrow_mut() = key.clone();
+        let show = !key.is_empty() && *self.update_seen.borrow() != key;
+        self.update_pill.set_visible(show);
+        if show {
+            self.update_pill.set_label(&text);
+            self.update_pill.set_tooltip_text(Some(if warn { "查看上次更新失败的原因" } else { "查看更新" }));
+            if warn {
+                self.update_pill.add_css_class("warn");
+            } else {
+                self.update_pill.remove_css_class("warn");
+            }
         }
     }
 

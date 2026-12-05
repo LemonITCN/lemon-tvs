@@ -87,11 +87,21 @@
    - 本机程序（stdio）：显示 `stdio_command`，「复制配置」复制 `{"mcpServers":{"lemon-tvs":{"command":"<stdio_command>","args":["mcp"]}}}`。
    - HTTP 服务：开关（mcp.start / mcp.stop）、端口、地址、令牌（默认遮住，可显示 / 复制 / 重置），「复制配置」复制 `{"mcpServers":{"lemon-tvs":{"type":"http","url":"<url>","headers":{"Authorization":"Bearer <token>"}}}}`。
    - 工具列表不必展示。
-6. **关于**：图标、名称、版本、数据目录（「在访达 / 资源管理器 / 文件管理器中显示」）、项目地址 https://github.com/LemonITCN/lemon-tvs 、免责声明一句：「资源均来自公开网络分享，本程序只做检索，不存储任何文件。」
+6. **更新**（`update.*`，见 docs/api.md「自动更新」；进入本页先 `update.status`，之后跟随 `update.status` 事件刷新）：
+   - 顶部一行：当前版本 + 状态（检查中… / 已是最新版本 / 发现新版本 X / 检查失败：原因）+「检查更新」按钮（检查中转圈、按钮禁用）。标题旁 i 图标，悬停气泡说明：安装包经官方 Ed25519 签名清单与 SHA-256 校验后才安装，失败会保留原程序。
+   - 有新版本时一张卡片：「版本 X」+ 发布日期 + 更新说明（只读多行文本，最多约 8 行高，可滚动）+ 操作区：
+     - `download.state` = idle / failed：「下载更新（大小）」主按钮；failed 时按钮旁红字显示 `download.error`。
+     - downloading：进度条 + 「已下载 / 总大小」+「取消」。
+     - ready：`action` = restart 时主按钮「重启并安装」→ `update.install`，返回 `quit` 后立即退出程序；`action` = manual 时按钮「安装」→ 显示返回的 `command`（等宽字体、可选中）+ 复制按钮。
+     - `can_install` 为假（开发版、没有写入权限、没有签名……）：不显示下载按钮，显示 `reason` + 「打开下载页」（`release_url`）。
+   - 上次更新失败（`last_result` 不为空且 ok 为假）：红色提示条「上次更新到 X 没有完成：message」+ 关闭（`update.dismiss`）。
+   - 开关「自动检查更新」（`settings.set {update_auto_check}`）。
+7. **关于**：图标、名称、版本、数据目录（「在访达 / 资源管理器 / 文件管理器中显示」）、项目地址 https://github.com/LemonITCN/lemon-tvs 、免责声明一句：「资源均来自公开网络分享，本程序只做检索，不存储任何文件。」
 
 ## 行为
 
-- 启动：`ltv_init` → 注册事件回调 → `mcp.autostart`；搜索框获得焦点。
+- 启动：`ltv_init` → 注册事件回调 → `mcp.autostart` → `update.autostart`；搜索框获得焦点。
+- 更新提示：收到 `update.status` 且 `available` 为真（或 `last_result` 是失败）时，在状态栏右侧显示一枚小胶囊「新版本 X」（失败时「更新没有完成」，警示色），点击打开设置的「更新」页；不弹窗、不抢焦点，同一版本本次运行只提示一次（点过或关过就不再出现）。
 - 快捷键：⌘/Ctrl+F 或 ⌘/Ctrl+L 聚焦搜索；⌘/Ctrl+, 设置；⌘/Ctrl+C 在列表获得焦点时复制选中资源的链接；Esc 取消搜索 / 清空。
 - 关闭主窗口即退出程序（macOS 也一样）。
 - 复制后在窗口底部或按钮上短暂提示「已复制」（1.5 秒），不弹对话框。

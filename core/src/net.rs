@@ -224,8 +224,17 @@ fn detect_system_proxy() -> Option<String> {
     }
 }
 
-fn agent(follow: bool) -> Result<ureq::Agent, String> {
-    let proxy = effective_proxy();
+/// 本机地址（127.0.0.1 / localhost / ::1）不走代理
+fn is_loopback(u: &str) -> bool {
+    url::Url::parse(u).ok().and_then(|x| x.host_str().map(|h| matches!(h, "127.0.0.1" | "localhost" | "[::1]" | "::1"))).unwrap_or(false)
+}
+
+fn agent_for(url: &str, follow: bool) -> Result<ureq::Agent, String> {
+    agent(follow, is_loopback(url))
+}
+
+fn agent(follow: bool, direct: bool) -> Result<ureq::Agent, String> {
+    let proxy = if direct { None } else { effective_proxy() };
     let mut cache = AGENTS.lock().unwrap();
     if let Some(a) = cache.iter().find(|a| a.proxy == proxy && a.follow == follow) {
         return Ok(a.agent.clone());
@@ -241,13 +250,13 @@ fn agent(follow: bool) -> Result<ureq::Agent, String> {
         .user_agent("LemonTVs/1.0")
         .build();
     let a: ureq::Agent = config.into();
-    cache.retain(|c| c.proxy == proxy);
+    cache.retain(|c| c.proxy == proxy || c.proxy.is_none());
     cache.push(AgentCache { proxy, follow, agent: a.clone() });
     Ok(a)
 }
 
 pub fn send(req: Request) -> Result<Response, String> {
-    let a = agent(req.follow_redirects)?;
+    let a = agent_for(req.url, req.follow_redirects)?;
     let mut b = ureq::http::Request::builder().method(req.method).uri(req.url);
     let mut has_ua = false;
     let mut has_accept = false;
@@ -276,6 +285,41 @@ pub fn send(req: Request) -> Result<Response, String> {
         return Err("上游响应过大".into());
     }
     Ok(Response { status, body, content_type })
+}
+
+/// 流式下载（大文件）：每读到一块交给 `on_chunk`，它返回 Err 时中止（取消、超出大小等）。
+/// 返回 HTTP 状态码；非 2xx 时不读正文。连接 15 秒、等响应头 30 秒、整体最长 `total` 时长。
+pub fn download(url: &str, total: Duration, on_chunk: &mut dyn FnMut(&[u8]) -> Result<(), String>) -> Result<u16, String> {
+    let a = agent_for(url, true)?;
+    let http_req = ureq::http::Request::builder()
+        .method("GET")
+        .uri(url)
+        .header("User-Agent", "LemonTVs/1.0 (desktop)")
+        .header("Accept", "*/*")
+        .header("Cache-Control", "no-cache")
+        .body(Vec::<u8>::new())
+        .map_err(|e| e.to_string())?;
+    let config = a
+        .configure_request(http_req)
+        .timeout_global(Some(total))
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .build();
+    let resp = a.run(config).map_err(friendly_error)?;
+    let status = resp.status().as_u16();
+    if !(200..300).contains(&status) {
+        return Ok(status);
+    }
+    let mut reader = resp.into_body().into_reader();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = reader.read(&mut buf).map_err(|e| friendly_error(ureq::Error::Io(e)))?;
+        if n == 0 {
+            break;
+        }
+        on_chunk(&buf[..n])?;
+    }
+    Ok(status)
 }
 
 fn friendly_error(e: ureq::Error) -> String {

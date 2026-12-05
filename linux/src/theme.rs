@@ -212,6 +212,9 @@ button.primary:disabled {{ opacity: 0.6; }}
 button.link-btn {{ color: {accent}; padding: 0 2px; min-height: 0; }}
 button.danger-link {{ color: {danger}; padding: 0 4px; min-height: 0; }}
 .statusbar {{ min-height: 28px; padding: 0 12px; border-top: 1px solid {divider}; background: {card}; font-size: 12px; color: {fg2}; }}
+button.update-pill {{ border-radius: 999px; padding: 0 10px; min-height: 20px; font-size: 12px; background: {hl_bg}; color: {accent}; border: 1px solid alpha({accent}, 0.35); box-shadow: none; }}
+button.update-pill.warn {{ color: {danger}; border-color: alpha({danger}, 0.35); background: alpha({danger}, 0.08); }}
+.update-fail {{ background: alpha({danger}, 0.08); border: 1px solid alpha({danger}, 0.3); border-radius: 8px; padding: 8px 10px; color: {danger}; }}
 .banner {{ background: {hl_bg}; color: {fg}; padding: 8px 14px; border-bottom: 1px solid {divider}; }}
 .empty-title {{ font-size: 16px; color: {fg}; }}
 button.tag-btn {{ border-radius: 14px; padding: 2px 12px; min-height: 26px; background: {card}; border: 1px solid {divider}; box-shadow: none; }}

@@ -10,7 +10,8 @@
 - **获取链接**：夸克、百度、迅雷、阿里、UC、天翼、移动、115、123、PikPak、光鸭、磁力、ED2K，自动识别提取码，复制、二维码、浏览器打开。
 - **只给能用的链接**：夸克、UC、百度、阿里、迅雷、PikPak、天翼、123、115、移动、光鸭 11 种网盘逐条匿名判活（失效、已取消、文件被删光、提取码不对都算不能用），默认只显示确认有效的；结果缓存，重复搜索很快。
 - **转存到自己的网盘再分享（可选）**：在设置里填写自己的夸克 / 百度 Cookie 或迅雷授权并启用后，「获取链接」会先转存到你的网盘，再生成你自己的分享链接；没有配置就直接给原始分享链接。
-- **MCP**：全部功能都能交给 AI 调用（25 个工具），支持 stdio 和本机 HTTP 两种方式。
+- **MCP**：全部功能都能交给 AI 调用（26 个工具），支持 stdio 和本机 HTTP 两种方式。
+- **自动更新**：启动后与之后每天检查一次新版本（可在设置里关闭），在设置 → 更新 里下载并「重启并安装」；安装包都经官方签名清单校验。
 - **三端原生**：macOS（Swift + AppKit）、Windows（C# + WPF）、Linux（Rust + GTK 4），业务逻辑是同一个 Rust 内核，常驻内存小。
 
 ## 下载
@@ -26,6 +27,27 @@
 | 其他 Linux（需 GTK 4.6+） | `LemonTVs-<版本>-linux-<架构>.tar.gz`，解压后运行 `install.sh` |
 
 macOS 版用自签名证书签名，第一次打开请在「访达」里右键 LemonTVs →「打开」。
+
+## 自动更新
+
+- 同时查官网镜像（`https://product.lemonit.cn/lemon-tvs/releases/`）与 GitHub Releases，取版本较新的一边；官网的文件下载失败时改从 GitHub 下载。环境变量 `LEMON_TVS_UPDATE_PORTAL=off` 关闭官网、`=<地址>` 换镜像。
+- 每个 Release 附带 `SHA256SUMS` 与 `SHA256SUMS.sig`（Ed25519 签名，公钥 `tr42h0RyGmBkNn4GiMQbd83w+p9Uizolvh2pK9BpH14=` 编在程序里）。先验签，再下载安装包并核对 SHA-256，任何一项不符都拒绝安装；没有签名的版本不能在线更新。
+- 安装：macOS 替换 `.app`（要求新版本与当前程序是同一张签名证书）；Windows 安装版静默运行新安装包，免安装版整个目录替换；Linux tar.gz 替换安装目录里的程序；deb / rpm 只下载校验，给出 `apt` / `dnf` 命令。失败时保留原程序，原因在下次启动时显示。
+- 命令行：`lemon-tvs update`（检查）、`lemon-tvs update download`、`lemon-tvs update install`。
+
+手工核对某个版本的签名（在源码目录里，`SHA256SUMS.sig` 与 `SHA256SUMS` 放在同一目录）：
+
+```bash
+cargo run -p lemon-tvs-release-sign -- verify /路径/SHA256SUMS
+```
+
+**发布签名的 Secret**：私钥是 GitHub Secrets 里的 `LEMON_TVS_RELEASE_SIGNING_KEY`（32 字节 Ed25519 种子的 base64，维护者本机备份在 `~/.lemon-tvs-secrets/release-signing.seed`），设置方法：
+
+```bash
+gh secret set LEMON_TVS_RELEASE_SIGNING_KEY -R LemonITCN/lemon-tvs < ~/.lemon-tvs-secrets/release-signing.seed
+```
+
+发布作业签名前会核对私钥与内置公钥是否匹配（不匹配则发布失败）；没有设置这个 Secret 时照常发布但不带签名，客户端会拒绝自动更新到这样的版本。换私钥等于换公钥，已安装的旧版本将无法在线更新。
 
 ## 网络
 
@@ -51,7 +73,7 @@ macOS 版用自签名证书签名，第一次打开请在「访达」里右键 L
 
 **HTTP**：在 设置 → MCP 里打开「HTTP 服务」，地址 `http://127.0.0.1:17321/mcp`，请求头 `Authorization: Bearer <令牌>`。只监听本机。
 
-工具：`search_resources`、`get_resource`、`get_link`、`get_delivery`、`list_deliveries`、`check_link`、`parse_share_links`、`list_channels`、`add_channel`、`remove_channel`、`set_channel_enabled`、`test_channel`、`reset_channels`、`get_settings`、`update_settings`、`list_drives`、`configure_drive`、`test_drive`、`search_history`、`clear_search_history`、`index_stats`、`clear_index`、`list_sites`、`set_site_enabled`、`app_info`。
+工具：`search_resources`、`get_resource`、`get_link`、`get_delivery`、`list_deliveries`、`check_link`、`parse_share_links`、`list_channels`、`add_channel`、`remove_channel`、`set_channel_enabled`、`test_channel`、`reset_channels`、`get_settings`、`update_settings`、`list_drives`、`configure_drive`、`test_drive`、`search_history`、`clear_search_history`、`index_stats`、`clear_index`、`list_sites`、`set_site_enabled`、`app_info`、`check_update`。
 
 ## 命令行
 
@@ -61,6 +83,7 @@ lemon-tvs link <资源ID>
 lemon-tvs check <资源ID>
 lemon-tvs channels add https://t.me/QuarkFree
 lemon-tvs mcp-config
+lemon-tvs update            # 检查新版本
 ```
 
 ## 数据

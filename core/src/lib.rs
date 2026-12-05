@@ -9,6 +9,7 @@ pub mod mcp;
 pub mod net;
 pub mod sites;
 pub mod telegram;
+pub mod update;
 pub mod util;
 
 use db::{Db, Resource};
@@ -32,6 +33,8 @@ pub struct Core {
     sink: Mutex<Option<EventSink>>,
     searches: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub mcp_http: Mutex<Option<mcp::HttpServer>>,
+    pub update: Arc<update::Service>,
+    update_auto: AtomicBool,
 }
 
 static CORE: OnceLock<Core> = OnceLock::new();
@@ -68,10 +71,20 @@ pub fn init(data_dir: Option<&Path>) -> Result<&'static Core, String> {
     db.mark_interrupted_deliveries();
     let core = Core {
         db,
-        data_dir: dir,
+        data_dir: dir.clone(),
         sink: Mutex::new(None),
         searches: Mutex::new(HashMap::new()),
         mcp_http: Mutex::new(None),
+        update: Arc::new(update::Service::new({
+            let mut o = update::Options::new(&dir, VERSION);
+            o.emit = Some(Arc::new(|status: Value| {
+                if let Some(c) = get() {
+                    c.emit(json!({"type": "update.status", "status": c.update_info_with(status)}));
+                }
+            }));
+            o
+        })),
+        update_auto: AtomicBool::new(false),
     };
     let _ = CORE.set(core);
     let c = CORE.get().unwrap();
@@ -112,6 +125,7 @@ impl Core {
             "check_on_open": v["check_on_open"].as_bool().unwrap_or(true),
             "filter_invalid": v["filter_invalid"].as_bool().unwrap_or(true),
             "strict_filter": v["strict_filter"].as_bool().unwrap_or(true),
+            "update_auto_check": v["update_auto_check"].as_bool().unwrap_or(true),
             "system_proxy": net::system_proxy(),
             "effective_proxy": net::effective_proxy(),
         })
@@ -150,6 +164,9 @@ impl Core {
         }
         if let Some(b) = p["strict_filter"].as_bool() {
             v["strict_filter"] = json!(b);
+        }
+        if let Some(b) = p["update_auto_check"].as_bool() {
+            v["update_auto_check"] = json!(b);
         }
         self.db.set_setting("app", &v)?;
         self.apply_proxy();
@@ -490,8 +507,50 @@ impl Core {
                 }
                 Ok(self.mcp_status())
             }
+            "update.status" => Ok(self.update_info()),
+            "update.check" => Ok(self.update_info_with(self.update.check())),
+            "update.download" => self.update.download().map(|v| self.update_info_with(v)),
+            "update.cancel" => Ok(self.update_info_with(self.update.cancel())),
+            "update.dismiss" => Ok(self.update_info_with(self.update.dismiss())),
+            "update.install" => self.update.install(p["relaunch"].as_bool().unwrap_or(true)),
+            "update.autostart" => {
+                self.update_autostart();
+                Ok(self.update_info())
+            }
             _ => Err(format!("未知方法：{method}")),
         }
+    }
+
+    fn update_auto_check(&self) -> bool {
+        self.db.get_setting("app").and_then(|v| v["update_auto_check"].as_bool()).unwrap_or(true)
+    }
+
+    /// UpdateInfo 加上自动检查开关
+    fn update_info_with(&self, mut v: Value) -> Value {
+        v["auto_check"] = json!(self.update_auto_check());
+        v
+    }
+
+    fn update_info(&self) -> Value {
+        self.update_info_with(self.update.info())
+    }
+
+    /// 界面启动时调用一次：8 秒后检查一次，之后每 24 小时一次（关闭自动检查时不查）
+    fn update_autostart(&'static self) {
+        if self.update_auto.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(8));
+            let mut last: Option<Instant> = None;
+            loop {
+                if self.update_auto_check() && last.is_none_or(|t| t.elapsed() >= Duration::from_secs(24 * 3600)) {
+                    self.update.check();
+                    last = Some(Instant::now());
+                }
+                std::thread::sleep(Duration::from_secs(600));
+            }
+        });
     }
 
     pub fn mcp_status(&self) -> Value {

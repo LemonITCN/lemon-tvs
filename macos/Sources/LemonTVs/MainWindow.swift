@@ -47,6 +47,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
     private let statusLabel = label("", size: 12, color: Theme.secondary)
     private let failButton = FlatButton("", style: .link)
     private let toast = label("", size: 12, weight: .medium, color: Theme.accent)
+    private let updatePill = UpdatePill()
+    private var updatePromptKey: String?
+    private var updateObserver: UUID?
     private var toastTimer: Timer?
     private let dropdown = HistoryDropdown()
     private var hideDropdownWork: DispatchWorkItem?
@@ -72,6 +75,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
         w.contentView = root
         build()
         listener = Kernel.shared.addListener { [weak self] ev in self?.onEvent(ev) }
+        updateObserver = UpdateState.shared.observe { [weak self] _ in self?.refreshUpdatePill() }
         updateEmpty()
         updateStatus()
     }
@@ -174,7 +178,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
         statusSpin.controlSize = .mini
         let left = hstack([statusSpin, statusLabel, failButton], spacing: 6)
         status.addSubview(left)
-        status.addSubview(toast)
+        updatePill.target = self
+        updatePill.action = #selector(updatePillClicked)
+        updatePill.isHidden = true
+        let right = hstack([toast, updatePill], spacing: 10)
+        status.addSubview(right)
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         // 列表区
@@ -206,9 +214,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
             status.heightAnchor.constraint(equalToConstant: 28),
             left.leadingAnchor.constraint(equalTo: status.leadingAnchor, constant: 16),
             left.centerYAnchor.constraint(equalTo: status.centerYAnchor),
-            left.trailingAnchor.constraint(lessThanOrEqualTo: toast.leadingAnchor, constant: -12),
-            toast.trailingAnchor.constraint(equalTo: status.trailingAnchor, constant: -16),
-            toast.centerYAnchor.constraint(equalTo: status.centerYAnchor),
+            left.trailingAnchor.constraint(lessThanOrEqualTo: right.leadingAnchor, constant: -12),
+            right.trailingAnchor.constraint(equalTo: status.trailingAnchor, constant: -12),
+            right.centerYAnchor.constraint(equalTo: status.centerYAnchor),
         ])
         detailWidth = detail.widthAnchor.constraint(equalToConstant: 0)
         detailWidth.isActive = true
@@ -790,6 +798,27 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
         guard row < shown.count else { return }
         Clipboard.copy(shown[row].copyText)
         showToast("已复制")
+    }
+
+    // MARK: 更新提示
+
+    /// 状态栏胶囊：有新版本或上次更新失败时出现，同一条本次运行只提示一次
+    func refreshUpdatePill() {
+        guard let p = UpdateState.shared.prompt else {
+            updatePill.isHidden = true
+            updatePromptKey = nil
+            return
+        }
+        updatePromptKey = p.key
+        updatePill.text = p.text
+        updatePill.failed = p.failed
+        updatePill.isHidden = false
+    }
+
+    @objc private func updatePillClicked() {
+        if let k = updatePromptKey { UpdateState.shared.seen.insert(k) }
+        updatePill.isHidden = true
+        openSettings?(.update)
     }
 
     func showToast(_ s: String) {

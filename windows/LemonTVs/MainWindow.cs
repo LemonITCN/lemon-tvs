@@ -553,9 +553,99 @@ internal sealed class MainWindow : Window
         card.SetResourceReference(Border.BorderBrushProperty, Theme.K.Line);
         failedPopup.Child = card;
 
-        var wrap = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Child = sp };
+        var bar = new Grid();
+        bar.ColumnDefinitions.Add(Ui.Col(-1));
+        bar.ColumnDefinitions.Add(Ui.Col(Ui.Auto));
+        bar.Children.Add(Ui.At(sp, 0, 0));
+        bar.Children.Add(Ui.At(BuildUpdatePill(), 0, 1));
+
+        var wrap = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Child = bar };
         wrap.SetResourceReference(Border.BorderBrushProperty, Theme.K.Line);
         return wrap;
+    }
+
+    // ======================= 更新提示（状态栏右侧的小胶囊） =======================
+
+    private readonly Border updatePill = new();
+    private readonly TextBlock updatePillIcon = Ui.Icon(Icons.Update, 11, Theme.K.Accent);
+    private readonly TextBlock updatePillText = Ui.Text("", 12, Theme.K.Accent);
+    private readonly HashSet<string> dismissedUpdateHints = new(StringComparer.Ordinal);
+    private string? updateHintKey;
+
+    private UIElement BuildUpdatePill()
+    {
+        var close = Ui.Icon(Icons.Close, 8, Theme.K.Text2);
+        close.Margin = new Thickness(8, 1, 0, 0);
+        close.Cursor = Cursors.Hand;
+        close.ToolTip = "不再提示";
+        close.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            DismissUpdateHint();
+        };
+        updatePillIcon.Margin = new Thickness(0, 1, 6, 0);
+        var content = Ui.HStack(updatePillIcon, updatePillText, close);
+        updatePill.Child = content;
+        updatePill.CornerRadius = new CornerRadius(10);
+        updatePill.BorderThickness = new Thickness(1);
+        updatePill.Padding = new Thickness(9, 1, 8, 2);
+        updatePill.Margin = new Thickness(0, 0, 12, 0);
+        updatePill.VerticalAlignment = VerticalAlignment.Center;
+        updatePill.Cursor = Cursors.Hand;
+        updatePill.Background = Brushes.Transparent;
+        updatePill.Visibility = Visibility.Collapsed;
+        updatePill.SetResourceReference(Border.BorderBrushProperty, Theme.K.Accent);
+        Ui.AutomationName(updatePill, "更新");
+        updatePill.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            DismissUpdateHint();
+            OpenSettings(SettingsWindow.UpdatePage);
+        };
+        return updatePill;
+    }
+
+    private void DismissUpdateHint()
+    {
+        if (updateHintKey != null) dismissedUpdateHints.Add(updateHintKey);
+        updateHintKey = null;
+        updatePill.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>update.status 事件或 update.autostart 的结果：有新版本 / 上次更新失败时显示胶囊，同一版本本次运行只提示一次</summary>
+    public void OnUpdateStatus(JObj? st)
+    {
+        if (st == null) return;
+        SettingsWindow.Current?.OnUpdateStatus(st);
+        string? key = null, text = null;
+        var danger = false;
+        var last = st.Obj("last_result");
+        if (last != null && !last.Bool("ok"))
+        {
+            key = "fail:" + last.Str("to") + "@" + last.Str("at");
+            text = "更新没有完成";
+            danger = true;
+        }
+        else if (st.Bool("available") && st.Str("latest").Length > 0)
+        {
+            key = "new:" + st.Str("latest");
+            text = "新版本 " + st.Str("latest");
+        }
+        if (key == null || dismissedUpdateHints.Contains(key))
+        {
+            updateHintKey = null;
+            updatePill.Visibility = Visibility.Collapsed;
+            return;
+        }
+        updateHintKey = key;
+        updatePillText.Text = text;
+        var brush = danger ? Theme.K.Danger : Theme.K.Accent;
+        updatePillText.SetResourceReference(TextBlock.ForegroundProperty, brush);
+        updatePillIcon.Text = danger ? Icons.Warning : Icons.Update;
+        updatePillIcon.SetResourceReference(TextBlock.ForegroundProperty, brush);
+        updatePill.SetResourceReference(Border.BorderBrushProperty, brush);
+        updatePill.ToolTip = danger ? last!.Str("message", "上次更新没有完成") : "查看更新";
+        updatePill.Visibility = Visibility.Visible;
     }
 
     private void ShowFailedPopup()
@@ -778,6 +868,9 @@ internal sealed class MainWindow : Window
                 break;
             case "mcp.status":
                 SettingsWindow.Current?.OnMcpStatus(ev.Obj("status"));
+                break;
+            case "update.status":
+                OnUpdateStatus(ev.Obj("status"));
                 break;
         }
     }
@@ -1006,7 +1099,7 @@ internal sealed class MainWindow : Window
         failedPopup.IsOpen = false;
     }
 
-    /// <summary>打开设置窗口（page：0 通用 1 网络 2 频道 3 我的网盘 4 MCP 5 关于；-1 保持上次）</summary>
+    /// <summary>打开设置窗口（page：0 通用 1 网络 2 频道 3 我的网盘 4 MCP 5 更新 6 关于；-1 保持上次）</summary>
     public void OpenSettings(int page)
     {
         ClosePopups();

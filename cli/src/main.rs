@@ -17,6 +17,10 @@ const HELP: &str = "柠檬影视库命令行
   parse <文字>                 从文字中识别网盘分享链接
   channels                    列出频道
   channels add|remove|enable|disable <频道>
+  update [check]              检查新版本（官网与 GitHub）
+  update status               显示更新状态（不联网）
+  update download             下载并校验新版本的安装包
+  update install              安装已下载的新版本（替换程序会等本命令退出后安装）
   call <方法> [JSON 参数]       直接调用内核方法（见 docs/api.md）
   version                     显示版本
 ";
@@ -34,6 +38,16 @@ fn main() -> ExitCode {
     if cmd.is_empty() || cmd == "help" || cmd == "-h" || cmd == "--help" {
         print!("{HELP}");
         return ExitCode::SUCCESS;
+    }
+    // 替换程序（由 update.install 拷到数据目录后启动），不打开数据库
+    if cmd == "update-helper" {
+        return match lemon_tvs_core::update::helper::run(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if cmd == "version" || cmd == "--version" || cmd == "-V" {
         println!("LemonTVs {}", lemon_tvs_core::VERSION);
@@ -161,6 +175,83 @@ fn main() -> ExitCode {
                 _ => Err(format!("未知子命令：{sub}")),
             };
             print(r)
+        }
+        "update" => {
+            let sub = positional.first().map(|s| s.as_str()).unwrap_or("check");
+            match sub {
+                "check" => {
+                    let r = core.call("update.check", &json!({}));
+                    if let Ok(v) = &r {
+                        if let Some(e) = v["error"].as_str() {
+                            eprintln!("{e}");
+                            return ExitCode::FAILURE;
+                        }
+                        if has("--json") {
+                            return print(r);
+                        }
+                        if v["available"].as_bool() == Some(true) {
+                            println!("有新版本 {}（当前 {}）", v["latest"].as_str().unwrap_or(""), v["current"].as_str().unwrap_or(""));
+                            let notes = v["notes"].as_str().unwrap_or("").trim();
+                            if !notes.is_empty() {
+                                println!("\n{notes}\n");
+                            }
+                            if v["can_install"].as_bool() == Some(true) {
+                                println!("运行 lemon-tvs update download 下载，再运行 lemon-tvs update install 安装");
+                            } else {
+                                println!("不能在线更新：{}", v["reason"].as_str().unwrap_or(""));
+                                println!("下载页：{}", v["release_url"].as_str().unwrap_or(""));
+                            }
+                        } else {
+                            println!("已是最新版本 {}", v["current"].as_str().unwrap_or(""));
+                        }
+                        return ExitCode::SUCCESS;
+                    }
+                    print(r)
+                }
+                "status" => print(core.call("update.status", &json!({}))),
+                "download" => {
+                    if let Err(e) = core.call("update.download", &json!({})) {
+                        eprintln!("{e}");
+                        return ExitCode::FAILURE;
+                    }
+                    loop {
+                        let v = core.call("update.status", &json!({})).unwrap_or_default();
+                        let d = &v["download"];
+                        match d["state"].as_str().unwrap_or("") {
+                            "downloading" => {
+                                eprint!("\r下载 {}：{} / {} 字节", d["name"].as_str().unwrap_or(""), d["done"], d["total"]);
+                                std::thread::sleep(std::time::Duration::from_millis(500));
+                            }
+                            "ready" => {
+                                eprintln!("\r已下载并校验 {}", d["name"].as_str().unwrap_or(""));
+                                return ExitCode::SUCCESS;
+                            }
+                            _ => {
+                                eprintln!("\n下载失败：{}", d["error"].as_str().unwrap_or("未知原因"));
+                                return ExitCode::FAILURE;
+                            }
+                        }
+                    }
+                }
+                "install" => match core.call("update.install", &json!({"relaunch": false})) {
+                    Ok(v) if v["action"] == "manual" => {
+                        println!("{}\n\n  {}", v["message"].as_str().unwrap_or(""), v["command"].as_str().unwrap_or(""));
+                        ExitCode::SUCCESS
+                    }
+                    Ok(v) => {
+                        println!("替换程序已启动，正在安装 {}，日志见数据目录下 logs/update.log", v["version"].as_str().unwrap_or(""));
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => {
+                        eprintln!("{e}");
+                        ExitCode::FAILURE
+                    }
+                },
+                _ => {
+                    eprintln!("未知子命令：{sub}");
+                    ExitCode::FAILURE
+                }
+            }
         }
         "call" => {
             let method = positional.first().map(|s| s.as_str()).unwrap_or("");

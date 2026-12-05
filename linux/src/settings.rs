@@ -1,4 +1,4 @@
-//! 设置窗口（docs/design.md「设置窗口」）：680×540，左侧 StackSidebar 六页。改动即时保存（失焦或回车），出错就地红字。
+//! 设置窗口（docs/design.md「设置窗口」）：680×540，左侧 StackSidebar 七页。改动即时保存（失焦或回车），出错就地红字。
 
 use crate::util::{self, J};
 use crate::{assets, kernel, window::Main};
@@ -8,17 +8,22 @@ use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-pub const PAGES: [(&str, &str); 6] = [("general", "通用"), ("network", "网络"), ("channels", "频道"), ("drives", "我的网盘"), ("mcp", "MCP"), ("about", "关于")];
+pub const PAGES: [(&str, &str); 7] = [("general", "通用"), ("network", "网络"), ("channels", "频道"), ("drives", "我的网盘"), ("mcp", "MCP"), ("update", "更新"), ("about", "关于")];
 
 pub struct SettingsWindow {
     pub win: gtk::Window,
     pub stack: gtk::Stack,
     mcp: Rc<McpPage>,
+    update: Rc<UpdatePage>,
 }
 
 impl SettingsWindow {
     pub fn on_mcp_status(&self, s: &Value) {
         self.mcp.apply(s);
+    }
+
+    pub fn on_update_status(&self, s: &Value) {
+        self.update.apply(s);
     }
 }
 
@@ -56,6 +61,7 @@ fn build(m: &Rc<Main>) -> SettingsWindow {
 
     let wm = Rc::downgrade(m);
     let mcp = Rc::new(McpPage::default());
+    let update = Rc::new(UpdatePage::default());
     for (name, title) in PAGES {
         let page = util::vbox(12);
         page.add_css_class("settings-page");
@@ -70,6 +76,7 @@ fn build(m: &Rc<Main>) -> SettingsWindow {
             "channels" => channels(&page, &ctx),
             "drives" => drives(&page, &ctx),
             "mcp" => mcp.build(&page, &ctx),
+            "update" => update.build(&page, &ctx),
             _ => about(&page, &ctx),
         }
         page.append(&err);
@@ -82,7 +89,7 @@ fn build(m: &Rc<Main>) -> SettingsWindow {
     body.append(&sidebar);
     body.append(&stack);
     win.set_child(Some(&body));
-    SettingsWindow { win, stack, mcp }
+    SettingsWindow { win, stack, mcp, update }
 }
 
 #[derive(Clone)]
@@ -944,7 +951,392 @@ impl McpPage {
     }
 }
 
-// ---------- 6. 关于 ----------
+// ---------- 6. 更新 ----------
+#[derive(Default)]
+struct UpdatePage {
+    w: RefCell<Option<UpdateWidgets>>,
+    /// update.install 返回 manual 时的安装命令（同一版本一直显示）
+    manual: RefCell<Option<(String, String)>>,
+    applying: Cell<bool>,
+}
+
+struct UpdateWidgets {
+    status: gtk::Label,
+    spinner: gtk::Spinner,
+    check: gtk::Button,
+    fail: gtk::Box,
+    fail_label: gtk::Label,
+    card: gtk::Box,
+    version: gtk::Label,
+    date: gtk::Label,
+    notes: gtk::Label,
+    notes_scroll: gtk::ScrolledWindow,
+    dl_box: gtk::Box,
+    dl_btn: gtk::Button,
+    dl_err: gtk::Label,
+    prog_box: gtk::Box,
+    prog: gtk::ProgressBar,
+    prog_label: gtk::Label,
+    install: gtk::Button,
+    manual_box: gtk::Box,
+    manual_cmd: gtk::Label,
+    reason_box: gtk::Box,
+    reason: gtk::Label,
+    link: gtk::LinkButton,
+    auto: gtk::Switch,
+}
+
+pub fn fmt_size(n: i64) -> String {
+    let n = n.max(0) as f64;
+    if n >= 1024.0 * 1024.0 * 1024.0 {
+        format!("{:.1} GB", n / 1024.0 / 1024.0 / 1024.0)
+    } else if n >= 1024.0 * 1024.0 {
+        format!("{:.1} MB", n / 1024.0 / 1024.0)
+    } else if n >= 1024.0 {
+        format!("{:.0} KB", n / 1024.0)
+    } else {
+        format!("{n:.0} B")
+    }
+}
+
+impl UpdatePage {
+    fn build(self: &Rc<Self>, page: &gtk::Box, c: &Ctx) {
+        // 当前版本 + 状态 + 说明 + 检查更新
+        let head = util::hbox(8);
+        let cur = util::label(&format!("当前版本 {}", lemon_tvs_core::VERSION), &["section-title"]);
+        head.append(&cur);
+        let info = gtk::MenuButton::new();
+        info.set_icon_name("dialog-information-symbolic");
+        info.add_css_class("flat");
+        info.set_valign(gtk::Align::Center);
+        let tip = "安装包经官方 Ed25519 签名清单与 SHA-256 校验后才会安装；任何一步失败都保留原程序。";
+        info.set_tooltip_text(Some(tip));
+        let pop = gtk::Popover::new();
+        let pl = util::label(tip, &[]);
+        pl.set_wrap(true);
+        pl.set_max_width_chars(36);
+        pl.set_margin_start(8);
+        pl.set_margin_end(8);
+        pl.set_margin_top(6);
+        pl.set_margin_bottom(6);
+        pop.set_child(Some(&pl));
+        info.set_popover(Some(&pop));
+        head.append(&info);
+        let spacer = util::hbox(0);
+        spacer.set_hexpand(true);
+        head.append(&spacer);
+        let spinner = gtk::Spinner::new();
+        spinner.set_visible(false);
+        head.append(&spinner);
+        let check = gtk::Button::with_label("检查更新");
+        head.append(&check);
+        page.append(&head);
+        let status = util::label("", &["dim"]);
+        status.set_wrap(true);
+        page.append(&status);
+
+        // 上次更新失败
+        let fail = util::hbox(8);
+        fail.add_css_class("update-fail");
+        let fi = gtk::Image::from_icon_name("dialog-warning-symbolic");
+        fi.set_valign(gtk::Align::Start);
+        fail.append(&fi);
+        let fail_label = util::label("", &[]);
+        fail_label.set_wrap(true);
+        fail_label.set_hexpand(true);
+        fail_label.set_selectable(true);
+        fail_label.set_can_focus(false);
+        fail.append(&fail_label);
+        let fclose = gtk::Button::from_icon_name("window-close-symbolic");
+        fclose.add_css_class("flat");
+        fclose.set_valign(gtk::Align::Start);
+        fclose.set_tooltip_text(Some("关闭"));
+        fail.append(&fclose);
+        fail.set_visible(false);
+        page.append(&fail);
+
+        // 新版本卡片
+        let card = util::vbox(8);
+        card.add_css_class("card");
+        let vrow = util::hbox(8);
+        let version = util::label("", &["section-title"]);
+        vrow.append(&version);
+        let date = util::label("", &["dim"]);
+        vrow.append(&date);
+        card.append(&vrow);
+        let notes = util::label("", &[]);
+        notes.set_wrap(true);
+        notes.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        notes.set_selectable(true);
+        notes.set_can_focus(false);
+        notes.set_valign(gtk::Align::Start);
+        let notes_scroll = gtk::ScrolledWindow::new();
+        notes_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        notes_scroll.set_max_content_height(160);
+        notes_scroll.set_propagate_natural_height(true);
+        notes_scroll.set_child(Some(&notes));
+        card.append(&notes_scroll);
+
+        let dl_box = util::hbox(8);
+        let dl_btn = gtk::Button::with_label("下载更新");
+        dl_btn.add_css_class("primary");
+        dl_box.append(&dl_btn);
+        let dl_err = util::label("", &["error"]);
+        dl_err.set_wrap(true);
+        dl_err.set_hexpand(true);
+        dl_box.append(&dl_err);
+        card.append(&dl_box);
+
+        let prog_box = util::hbox(8);
+        let prog = gtk::ProgressBar::new();
+        prog.set_hexpand(true);
+        prog.set_valign(gtk::Align::Center);
+        prog_box.append(&prog);
+        let prog_label = util::label("", &["dim"]);
+        prog_box.append(&prog_label);
+        let cancel = gtk::Button::with_label("取消");
+        prog_box.append(&cancel);
+        card.append(&prog_box);
+
+        let install = gtk::Button::with_label("重启并安装");
+        install.add_css_class("primary");
+        install.set_halign(gtk::Align::Start);
+        card.append(&install);
+
+        let manual_box = util::hbox(8);
+        let manual_cmd = util::label("", &["mono"]);
+        manual_cmd.set_selectable(true);
+        manual_cmd.set_can_focus(false);
+        manual_cmd.set_wrap(true);
+        manual_cmd.set_wrap_mode(gtk::pango::WrapMode::Char);
+        manual_cmd.set_hexpand(true);
+        manual_box.append(&manual_cmd);
+        let mcopy = gtk::Button::from_icon_name("edit-copy-symbolic");
+        mcopy.add_css_class("flat");
+        mcopy.set_valign(gtk::Align::Start);
+        mcopy.set_tooltip_text(Some("复制命令"));
+        manual_box.append(&mcopy);
+        card.append(&manual_box);
+
+        let reason_box = util::hbox(8);
+        let reason = util::label("", &["dim"]);
+        reason.set_wrap(true);
+        reason.set_hexpand(true);
+        reason_box.append(&reason);
+        let link = gtk::LinkButton::with_label("https://github.com/LemonITCN/lemon-tvs/releases", "打开下载页");
+        link.set_valign(gtk::Align::Center);
+        reason_box.append(&link);
+        card.append(&reason_box);
+        card.set_visible(false);
+        page.append(&card);
+
+        page.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        let auto = gtk::Switch::new();
+        auto.set_valign(gtk::Align::Center);
+        page.append(&row("自动检查更新", &auto));
+
+        *self.w.borrow_mut() = Some(UpdateWidgets {
+            status,
+            spinner,
+            check: check.clone(),
+            fail,
+            fail_label,
+            card,
+            version,
+            date,
+            notes,
+            notes_scroll,
+            dl_box,
+            dl_btn: dl_btn.clone(),
+            dl_err,
+            prog_box,
+            prog,
+            prog_label,
+            install: install.clone(),
+            manual_box,
+            manual_cmd: manual_cmd.clone(),
+            reason_box,
+            reason,
+            link,
+            auto: auto.clone(),
+        });
+
+        let me = Rc::downgrade(self);
+        let simple = |method: &'static str, btn: &gtk::Button| {
+            let me = me.clone();
+            let c2 = c.clone();
+            btn.connect_clicked(move |b| {
+                b.set_sensitive(false);
+                let me = me.clone();
+                let b2 = b.clone();
+                c2.call(method, json!({}), move |v| {
+                    b2.set_sensitive(true);
+                    if let Some(p) = me.upgrade() {
+                        p.apply(&v);
+                    }
+                });
+            });
+        };
+        simple("update.check", &check);
+        simple("update.download", &dl_btn);
+        simple("update.cancel", &cancel);
+        simple("update.dismiss", &fclose);
+        {
+            let l = manual_cmd.clone();
+            mcopy.connect_clicked(move |b| {
+                util::copy(b, &l.text());
+                b.set_tooltip_text(Some("已复制"));
+            });
+        }
+        {
+            let me = me.clone();
+            let c2 = c.clone();
+            install.connect_clicked(move |b| {
+                b.set_sensitive(false);
+                let me = me.clone();
+                let c3 = c2.clone();
+                let b2 = b.clone();
+                kernel::call("update.install", json!({}), move |r| {
+                    b2.set_sensitive(true);
+                    match r {
+                        Ok(v) if v.s("action") == "quit" => {
+                            // 替换程序等本进程退出后安装并重新打开：立即退出
+                            if let Some(app) = c3.main().and_then(|m| m.win.application()) {
+                                app.quit();
+                            }
+                            std::process::exit(0);
+                        }
+                        Ok(v) => {
+                            c3.error(None);
+                            if let Some(p) = me.upgrade() {
+                                *p.manual.borrow_mut() = Some((v.s("version").to_string(), v.s("command").to_string()));
+                                p.refresh(&c3);
+                            }
+                        }
+                        Err(e) => c3.error(Some(&e)),
+                    }
+                });
+            });
+        }
+        {
+            let me = me.clone();
+            let c2 = c.clone();
+            auto.connect_active_notify(move |s| {
+                let Some(p) = me.upgrade() else { return };
+                if p.applying.get() {
+                    return;
+                }
+                let me = me.clone();
+                let c3 = c2.clone();
+                c2.call("settings.set", json!({"update_auto_check": s.is_active()}), move |_| {
+                    if let Some(m) = c3.main() {
+                        m.refresh_settings();
+                    }
+                    if let Some(p) = me.upgrade() {
+                        p.refresh(&c3);
+                    }
+                });
+            });
+        }
+        self.refresh(c);
+    }
+
+    fn refresh(self: &Rc<Self>, c: &Ctx) {
+        let me = Rc::downgrade(self);
+        c.call("update.status", json!({}), move |v| {
+            if let Some(p) = me.upgrade() {
+                p.apply(&v);
+            }
+        });
+    }
+
+    fn apply(&self, s: &Value) {
+        let b = self.w.borrow();
+        let Some(w) = b.as_ref() else { return };
+        self.applying.set(true);
+        let checking = s.b("checking");
+        w.spinner.set_visible(checking);
+        if checking {
+            w.spinner.start();
+        } else {
+            w.spinner.stop();
+        }
+        w.check.set_sensitive(!checking);
+        let latest = s.s("latest");
+        let available = s.b("available");
+        let status = if checking {
+            "检查中…".to_string()
+        } else if !s.s("error").is_empty() {
+            format!("检查失败：{}", s.s("error"))
+        } else if available {
+            format!("发现新版本 {latest}")
+        } else if !latest.is_empty() {
+            "已是最新版本".to_string()
+        } else if s["checked_at"].is_null() {
+            "还没有检查过更新".to_string()
+        } else {
+            "已是最新版本".to_string()
+        };
+        w.status.set_text(&status);
+        if !checking && !s.s("error").is_empty() {
+            w.status.remove_css_class("dim");
+            w.status.add_css_class("error");
+        } else {
+            w.status.remove_css_class("error");
+            w.status.add_css_class("dim");
+        }
+
+        let lr = &s["last_result"];
+        let failed = lr.is_object() && !lr.b("ok");
+        w.fail.set_visible(failed);
+        if failed {
+            w.fail_label.set_text(&format!("上次更新到 {} 没有完成：{}", lr.s("to"), lr.s("message")));
+        }
+
+        w.card.set_visible(available);
+        w.version.set_text(&format!("版本 {latest}"));
+        let pd = s.s("published_at");
+        w.date.set_text(&if pd.is_empty() { String::new() } else { util::full_time(pd) });
+        let notes = s.s("notes").trim().to_string();
+        w.notes.set_text(&notes);
+        w.notes_scroll.set_visible(!notes.is_empty());
+        let url = s.s("release_url");
+        if !url.is_empty() {
+            w.link.set_uri(url);
+        }
+
+        let can = s.b("can_install");
+        let dl = &s["download"];
+        let state = dl.s("state");
+        let manual = s.s("action") == "manual";
+        let manual_cmd = self.manual.borrow().as_ref().filter(|(v, _)| v == latest).map(|(_, c)| c.clone());
+        w.reason_box.set_visible(available && !can);
+        w.reason.set_text(s.s("reason"));
+        w.dl_box.set_visible(can && (state == "idle" || state == "failed" || state.is_empty()));
+        let size = s.n("size");
+        w.dl_btn.set_label(&if size > 0 { format!("下载更新（{}）", fmt_size(size)) } else { "下载更新".to_string() });
+        w.dl_err.set_text(if state == "failed" { dl.s("error") } else { "" });
+        w.dl_err.set_visible(state == "failed");
+        w.prog_box.set_visible(can && state == "downloading");
+        let (done, total) = (dl.n("done"), dl.n("total"));
+        if total > 0 {
+            w.prog.set_fraction((done as f64 / total as f64).clamp(0.0, 1.0));
+            w.prog_label.set_text(&format!("{} / {}", fmt_size(done), fmt_size(total)));
+        } else {
+            w.prog.pulse();
+            w.prog_label.set_text(&fmt_size(done));
+        }
+        let ready = can && state == "ready";
+        w.install.set_visible(ready && manual_cmd.is_none());
+        w.install.set_label(if manual { "安装" } else { "重启并安装" });
+        w.manual_box.set_visible(ready && manual_cmd.is_some());
+        w.manual_cmd.set_text(manual_cmd.as_deref().unwrap_or(""));
+        w.auto.set_active(s["auto_check"].as_bool().unwrap_or(true));
+        self.applying.set(false);
+    }
+}
+
+// ---------- 7. 关于 ----------
 fn about(page: &gtk::Box, c: &Ctx) {
     let head = util::hbox(16);
     head.append(&assets::image(assets::APP_128, 72, "video-display-symbolic"));

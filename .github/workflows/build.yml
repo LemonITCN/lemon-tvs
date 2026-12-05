@@ -5,12 +5,15 @@
 #   macos    LemonTVs.app（Swift + AppKit，arm64 + x86_64 通用）→ 固定自签名证书签名 → DMG，离屏自测
 #   windows  LemonTVs（WPF .NET Framework 4.8）x64 / ARM64 安装包与免安装 zip
 #   linux    GTK 4 界面（Ubuntu 22.04 容器里编译，glibc 2.35 / GTK 4.6 起可用）x86_64 / aarch64 的 deb、rpm、tar.gz，装包测试
-#   release  汇总、SHA256SUMS、创建 GitHub Release
+#   release  汇总、SHA256SUMS 与发布签名 SHA256SUMS.sig、创建 GitHub Release
 #
 # Secrets（仓库里没有任何密钥；维护者本机备份在 ~/.lemon-tvs-secrets/）：
 #   MACOS_CERT_P12        macOS 自签名代码签名证书（20 年，PKCS#12，base64）
 #   MACOS_CERT_PASSWORD   p12 口令
 #   MACOS_SIGN_IDENTITY   证书通用名 "LemonTVs Code Signing"
+#   LEMON_TVS_RELEASE_SIGNING_KEY  发布签名私钥（32 字节 Ed25519 种子的 base64）。公钥编在 core/src/update/sign.rs，
+#                         签名前核对私钥与内置公钥匹配（不匹配则失败）；换了它，已安装的旧版本就无法在线更新。
+#                         没有设置时照常发布但打警告，这样的版本客户端会拒绝自动更新。
 #
 # 脚本注意：macOS 自带 bash 3.2 会把紧跟在 $变量 后面的中文字节当成变量名的一部分，变量后接中文一律写 ${V}。
 name: Build
@@ -64,7 +67,7 @@ jobs:
         run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@v2
       - name: 测试
-        run: cargo test --locked -p lemon-tvs-core -p lemon-tvs-cli -p lemon-tvs-ffi
+        run: cargo test --locked -p lemon-tvs-core -p lemon-tvs-cli -p lemon-tvs-ffi -p lemon-tvs-release-sign
       - name: 命令行冒烟
         run: |
           cargo run --locked -q -p lemon-tvs-cli -- version
@@ -308,6 +311,28 @@ jobs:
           [ "$n" -eq 11 ] || { echo "::error::安装包数量不对（应为 11：1 DMG + 4 Windows + 6 Linux），实际 ${n}"; exit 1; }
           sha256sum * | LC_ALL=C sort -k2 > SHA256SUMS
           cat SHA256SUMS
+          # 客户端在线更新要用的每个安装包都必须在清单里，文件名与 core/src/update/mod.rs 的 package_name 一致
+          for f in "LemonTVs-${V}-macos-universal.dmg" \
+                   "LemonTVs-${V}-windows-x64-setup.exe" "LemonTVs-${V}-windows-arm64-setup.exe" \
+                   "LemonTVs-${V}-windows-x64-portable.zip" "LemonTVs-${V}-windows-arm64-portable.zip" \
+                   "LemonTVs-${V}-linux-x86_64.tar.gz" "LemonTVs-${V}-linux-aarch64.tar.gz" \
+                   "lemon-tvs_${V}_amd64.deb" "lemon-tvs_${V}_arm64.deb" \
+                   "lemon-tvs-${V}-1.x86_64.rpm" "lemon-tvs-${V}-1.aarch64.rpm"; do
+            grep -qF "  ${f}" SHA256SUMS || { echo "::error::清单里没有安装包 ${f}"; exit 1; }
+          done
+      - name: Rust（发布签名工具）
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: 发布签名（SHA256SUMS.sig）
+        env:
+          LEMON_TVS_RELEASE_SIGNING_KEY: ${{ secrets.LEMON_TVS_RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "$LEMON_TVS_RELEASE_SIGNING_KEY" ]; then
+            echo "::warning::没有设置 Secrets LEMON_TVS_RELEASE_SIGNING_KEY，这个版本不带发布签名，客户端会拒绝自动更新到它"
+            exit 0
+          fi
+          cargo run --locked -q -p lemon-tvs-release-sign -- sign dist/SHA256SUMS
+          cargo run --locked -q -p lemon-tvs-release-sign -- verify dist/SHA256SUMS
+          cat dist/SHA256SUMS.sig
       - name: 发布说明
         run: |
           PREV="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
