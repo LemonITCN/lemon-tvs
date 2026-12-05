@@ -1,0 +1,327 @@
+# 构建与发布。每次推 main：编译三端全部安装包，自测，然后创建 Release v1.0.<提交数>。
+# 拉取请求与手动运行只编译自测，不发布。
+#
+#   core     内核单元测试（Linux / macOS / Windows）
+#   macos    LemonTVs.app（Swift + AppKit，arm64 + x86_64 通用）→ 固定自签名证书签名 → DMG，离屏自测
+#   windows  LemonTVs（WPF .NET Framework 4.8）x64 / ARM64 安装包与免安装 zip
+#   linux    GTK 4 界面（Ubuntu 22.04 容器里编译，glibc 2.35 / GTK 4.6 起可用）x86_64 / aarch64 的 deb、rpm、tar.gz，装包测试
+#   release  汇总、SHA256SUMS、创建 GitHub Release
+#
+# Secrets（仓库里没有任何密钥；维护者本机备份在 ~/.lemon-tvs-secrets/）：
+#   MACOS_CERT_P12        macOS 自签名代码签名证书（20 年，PKCS#12，base64）
+#   MACOS_CERT_PASSWORD   p12 口令
+#   MACOS_SIGN_IDENTITY   证书通用名 "LemonTVs Code Signing"
+#
+# 脚本注意：macOS 自带 bash 3.2 会把紧跟在 $变量 后面的中文字节当成变量名的一部分，变量后接中文一律写 ${V}。
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  version:
+    name: 版本号
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: v
+        run: |
+          V="1.0.$(git rev-list --count HEAD)"
+          echo "version=${V}" >> "$GITHUB_OUTPUT"
+          echo "版本 ${V}"
+
+  core:
+    name: 内核测试（${{ matrix.os }}）
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: 测试
+        run: cargo test --locked -p lemon-tvs-core -p lemon-tvs-cli -p lemon-tvs-ffi
+      - name: 命令行冒烟
+        run: |
+          cargo run --locked -q -p lemon-tvs-cli -- version
+          D="$RUNNER_TEMP/ltv-data"
+          cargo run --locked -q -p lemon-tvs-cli -- --data-dir "$D" parse "https://pan.quark.cn/s/abc123 提取码 a1b2" | grep -q '"provider": "quark"'
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            | cargo run --locked -q -p lemon-tvs-cli -- --data-dir "$D" mcp > "$RUNNER_TEMP/mcp.txt"
+          grep -q '"search_resources"' "$RUNNER_TEMP/mcp.txt"
+
+  macos:
+    name: macOS 客户端
+    needs: [version, core]
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+      MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+      V: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: 工具
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+          rustup toolchain install stable --profile minimal && rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: 导入签名证书（临时钥匙串）
+        env:
+          IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: |
+          if [ -z "$MACOS_CERT_P12" ] || [ -z "$IDENTITY" ]; then
+            if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+              echo "::error::发布版本必须用固定证书签名（检查 Secrets MACOS_CERT_P12 / MACOS_CERT_PASSWORD / MACOS_SIGN_IDENTITY）"
+              exit 1
+            fi
+            echo "没有签名证书（拉取请求），用临时签名"
+            exit 0
+          fi
+          KC="$RUNNER_TEMP/sign.keychain-db"
+          KC_PASS="$(uuidgen)"
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KC_PASS" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KC_PASS" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KC"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC" >/dev/null
+          rm -f "$RUNNER_TEMP/cert.p12"
+          { echo "SIGN_IDENTITY=$IDENTITY"; echo "SIGN_KEYCHAIN=$KC"; } >> "$GITHUB_ENV"
+      - name: 构建、签名、出 DMG 并离屏自测
+        run: |
+          ARGS=(--version "$V" --selftest)
+          if [ -n "${SIGN_IDENTITY:-}" ]; then ARGS+=(--sign "$SIGN_IDENTITY" --keychain "$SIGN_KEYCHAIN"); fi
+          scripts/build-macos.sh "${ARGS[@]}"
+      - name: 核对
+        run: |
+          APP=dist/LemonTVs.app
+          DMG="dist/LemonTVs-${V}-macos-universal.dmg"
+          test -s "$DMG"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          lipo -archs "$APP/Contents/MacOS/LemonTVs" | grep -q arm64
+          lipo -archs "$APP/Contents/MacOS/LemonTVs" | grep -q x86_64
+          "$APP/Contents/Helpers/lemon-tvs" version | grep -q "^LemonTVs ${V}$"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "$V"
+          if [ -n "${SIGN_IDENTITY:-}" ]; then
+            codesign -d --verbose=2 "$APP" 2>&1 | grep -q "^Authority=${SIGN_IDENTITY}$"
+            codesign --verify --strict --verbose=1 "$DMG"
+          fi
+          MNT="$RUNNER_TEMP/dmg"
+          mkdir -p "$MNT"
+          hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$DMG" -quiet
+          codesign --verify --deep --strict "$MNT/LemonTVs.app"
+          test -L "$MNT/Applications"
+          hdiutil detach "$MNT" -quiet
+          # 自签名证书不被 Gatekeeper 接受属预期（README：首次打开右键「打开」）
+          spctl --assess --type execute -vv "$APP" || true
+      - name: 删除临时钥匙串
+        if: always()
+        run: |
+          if [ -n "${SIGN_KEYCHAIN:-}" ]; then security delete-keychain "$SIGN_KEYCHAIN" || true; fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: macos-selftest
+          path: dist/macos-selftest
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pkg-macos
+          path: dist/LemonTVs-*-macos-universal.dmg
+          if-no-files-found: error
+          retention-days: 5
+
+  windows:
+    name: Windows 客户端（${{ matrix.arch }}）
+    needs: [version, core]
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      V: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal && rustup default stable
+          rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.arch }}
+      - name: Inno Setup
+        run: |
+          if command -v iscc >/dev/null 2>&1 || [ -x "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ] || [ -x "/c/Program Files/Inno Setup 6/ISCC.exe" ]; then
+            echo "已有 Inno Setup 6"
+          else
+            choco install innosetup -y --no-progress
+          fi
+      - name: 构建安装包
+        run: bash scripts/build-windows.sh --version "$V" --arch "${{ matrix.arch }}" --installer
+      - name: 核对
+        run: |
+          test -s "dist/LemonTVs-${V}-windows-${{ matrix.arch }}-setup.exe"
+          test -s "dist/LemonTVs-${V}-windows-${{ matrix.arch }}-portable.zip"
+          unzip -l "dist/LemonTVs-${V}-windows-${{ matrix.arch }}-portable.zip" | grep -E "LemonTVs.exe|lemon_tvs_core.dll|lemon-tvs.exe"
+      - name: 免安装版冒烟（x64）
+        if: matrix.arch == 'x64'
+        run: |
+          D="$RUNNER_TEMP/portable"
+          mkdir -p "$D"
+          unzip -q "dist/LemonTVs-${V}-windows-x64-portable.zip" -d "$D"
+          EXE="$(find "$D" -name lemon-tvs.exe | head -n 1)"
+          "$EXE" version | tee "$RUNNER_TEMP/v.txt"
+          grep -q "LemonTVs ${V}" "$RUNNER_TEMP/v.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pkg-windows-${{ matrix.arch }}
+          path: |
+            dist/LemonTVs-*-windows-*-setup.exe
+            dist/LemonTVs-*-windows-*-portable.zip
+          if-no-files-found: error
+          retention-days: 5
+
+  linux:
+    name: Linux 客户端（${{ matrix.arch }}）
+    needs: [version, core]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, deb: amd64, runner: ubuntu-24.04 }
+          - { arch: aarch64, deb: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      V: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: 编译与打包（Ubuntu 22.04 容器）
+        run: |
+          docker run --rm -v "$PWD":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e CARGO_TERM_COLOR=never ubuntu:22.04 bash -euc '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends ca-certificates curl build-essential pkg-config libgtk-4-dev rpm file >/dev/null
+            curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-toolchain stable
+            . "$HOME/.cargo/env"
+            export CARGO_TARGET_DIR=/w/target-jammy
+            scripts/build-linux.sh --version "'"$V"'"
+            chown -R "$HOST_UID:$HOST_GID" /w/dist /w/target-jammy'
+          ls -la dist
+      - name: 核对
+        run: |
+          test -s "dist/lemon-tvs_${V}_${{ matrix.deb }}.deb"
+          test -s "dist/lemon-tvs-${V}-1.${{ matrix.arch }}.rpm"
+          test -s "dist/LemonTVs-${V}-linux-${{ matrix.arch }}.tar.gz"
+      - name: 装包测试（Ubuntu 22.04 / Debian 12 / Fedora 40）
+        run: |
+          docker run --rm -v "$PWD/dist":/d ubuntu:22.04 bash -euc '
+            apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq /d/lemon-tvs_'"$V"'_${{ matrix.deb }}.deb >/dev/null
+            lemon-tvs version | grep -q "LemonTVs '"$V"'"
+            test -x /usr/bin/LemonTVs
+            ldd /usr/bin/LemonTVs | grep -q gtk-4'
+          docker run --rm -v "$PWD/dist":/d debian:12 bash -euc '
+            apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq /d/lemon-tvs_'"$V"'_${{ matrix.deb }}.deb >/dev/null
+            lemon-tvs version | grep -q "LemonTVs '"$V"'"'
+          docker run --rm -v "$PWD/dist":/d fedora:40 bash -euc '
+            dnf install -y -q /d/lemon-tvs-'"$V"'-1.${{ matrix.arch }}.rpm >/dev/null
+            lemon-tvs version | grep -q "LemonTVs '"$V"'"'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pkg-linux-${{ matrix.arch }}
+          path: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 5
+
+  release:
+    name: 发布 Release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [version, macos, windows, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      V: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: pkg-*
+          path: dist
+          merge-multiple: true
+      - name: 清单与校验和
+        run: |
+          cd dist
+          ls -la
+          n=$(ls | wc -l)
+          [ "$n" -eq 11 ] || { echo "::error::安装包数量不对（应为 11：1 DMG + 4 Windows + 6 Linux），实际 ${n}"; exit 1; }
+          sha256sum * | LC_ALL=C sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+      - name: 发布说明
+        run: |
+          PREV="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
+          {
+            echo "柠檬影视库 LemonTVs ${V}"
+            echo
+            echo "| 系统 | 下载 |"
+            echo "| --- | --- |"
+            echo "| macOS 13 起（Apple 芯片 / Intel 通用） | LemonTVs-${V}-macos-universal.dmg |"
+            echo "| Windows 10 / 11 x64 | LemonTVs-${V}-windows-x64-setup.exe（免安装：-portable.zip） |"
+            echo "| Windows 11 ARM64 | LemonTVs-${V}-windows-arm64-setup.exe（免安装：-portable.zip） |"
+            echo "| Ubuntu 22.04+ / Debian 12+ | lemon-tvs_${V}_amd64.deb、_arm64.deb |"
+            echo "| Fedora / openSUSE 等 | lemon-tvs-${V}-1.x86_64.rpm、.aarch64.rpm |"
+            echo "| 其他 Linux（需已装 GTK 4.6+） | LemonTVs-${V}-linux-x86_64.tar.gz、-aarch64.tar.gz |"
+            echo
+            echo "macOS 版使用自签名证书，首次打开请在「访达」里右键 LemonTVs →「打开」。"
+            echo
+            echo "### 变更"
+            if [ -n "$PREV" ]; then
+              git log --no-merges --format='- %s' --max-count=50 "${PREV}..HEAD"
+            else
+              git log --no-merges --format='- %s' --max-count=50
+            fi
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+      - name: 创建 Release
+        run: |
+          gh release create "v${V}" dist/* --target "$GITHUB_SHA" --title "柠檬影视库 ${V}" --notes-file "$RUNNER_TEMP/notes.md" --latest
