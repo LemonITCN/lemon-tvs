@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream 元数据（软件中心显示用）。@VERSION@ 与 @DATE@ 由 scripts/build-linux.sh 替换。 -->
+<component type="desktop-application">
+  <id>cn.lemonit.LemonTVs</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>LemonTVs</name>
+  <name xml:lang="zh_CN">柠檬影视库</name>
+  <summary>Search movies and series shared on cloud drives</summary>
+  <summary xml:lang="zh_CN">搜索网盘里分享的影视资源</summary>
+  <description>
+    <p>LemonTVs searches public Telegram channels for cloud drive shares (Quark, Baidu, Xunlei, Aliyun and more), keeps a local index, checks whether links still work, and can save a share into your own drive before sharing it again. It runs entirely on your computer, with no server, and also provides an MCP server for AI clients.</p>
+    <p xml:lang="zh_CN">柠檬影视库从公开的 Telegram 频道检索网盘分享（夸克、百度、迅雷、阿里等），建立本地索引、检测链接有效性，配置自己的网盘后还能先转存再分享。程序完全在本机运行，不需要服务器，并提供给 AI 客户端用的 MCP 服务。</p>
+    <p xml:lang="zh_CN">资源均来自公开网络分享，本程序只做检索，不存储任何文件。</p>
+  </description>
+  <launchable type="desktop-id">cn.lemonit.LemonTVs.desktop</launchable>
+  <url type="homepage">https://github.com/LemonITCN/lemon-tvs</url>
+  <url type="bugtracker">https://github.com/LemonITCN/lemon-tvs/issues</url>
+  <developer id="cn.lemonit">
+    <name>LemonIT.CN</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <binary>LemonTVs</binary>
+    <binary>lemon-tvs</binary>
+  </provides>
+  <requires>
+    <display_length compare="ge">760</display_length>
+  </requires>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Network</category>
+  </categories>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

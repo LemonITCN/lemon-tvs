@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=LemonTVs
+Name[zh_CN]=柠檬影视库
+GenericName=Cloud Drive Resource Search
+GenericName[zh_CN]=网盘影视资源搜索
+Comment=Search movies, series and anime shared on cloud drives
+Comment[zh_CN]=搜索网盘里分享的影视、剧集、动漫资源
+Exec=@EXEC@
+Icon=cn.lemonit.LemonTVs
+Terminal=false
+Categories=AudioVideo;Video;Network;Utility;
+Keywords=movie;tv;anime;cloud drive;quark;baidu;mcp;
+Keywords[zh_CN]=影视;电影;剧集;动漫;网盘;夸克;百度;迅雷;资源;
+StartupNotify=true
+StartupWMClass=cn.lemonit.LemonTVs
+SingleMainWindow=true

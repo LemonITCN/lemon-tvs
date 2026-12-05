@@ -4,6 +4,7 @@ description = "柠檬影视库 Linux 图形界面（GTK 4）"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+build = "build.rs"
 
 [[bin]]
 name = "LemonTVs"
@@ -12,3 +13,7 @@ path = "src/main.rs"
 [dependencies]
 lemon-tvs-core = { path = "../core" }
 serde_json = "1"
+# 最低支持 GTK 4.6（Ubuntu 22.04、Debian 12、Fedora 36）：只开这一档特性，4.6 之后的接口编译期就会报错
+gtk = { package = "gtk4", version = "0.11", features = ["v4_6"] }
+# 后台线程 / 内核事件 → GTK 主循环
+async-channel = "2"
