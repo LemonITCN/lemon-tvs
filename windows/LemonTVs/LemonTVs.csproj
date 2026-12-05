@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    柠檬影视库 Windows 客户端（docs/design.md）：WPF，.NET Framework 4.8，Windows 10 1809 起。
+    界面全部用 C# 代码构建，不含需要编译的 XAML（控件模板在运行时由 XamlReader 解析），所以 macOS / Linux 上的 .NET SDK 也能编译检查。
+    业务逻辑全部在 Rust 内核 lemon_tvs_core.dll（与 exe 同目录），经 P/Invoke 调用（docs/api.md）。
+    NuGet 包只有编译期用的两个（引用程序集、PolySharp 语法补丁），不带任何运行时依赖。
+    PlatformTarget 由 scripts/build-windows.sh 按架构传入（x64 / ARM64，与内核 DLL 一致）；单独编译检查时为 AnyCPU。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <PlatformTarget Condition="'$(PlatformTarget)' == ''">AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <LangVersion>12</LangVersion>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>LemonTVs</RootNamespace>
+    <AssemblyName>LemonTVs</AssemblyName>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version Condition="'$(Version)' == ''">0.0.0</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Product>LemonTVs</Product>
+    <AssemblyTitle>柠檬影视库</AssemblyTitle>
+    <Company>LemonIT.CN</Company>
+    <Copyright>Copyright © 2026 LemonIT.CN · MIT License</Copyright>
+    <Description>柠檬影视库</Description>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <Deterministic>true</Deterministic>
+    <DebugType>portable</DebugType>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <NoWarn>$(NoWarn);CS1591;NU1701</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="Exists('..\..\assets\icon\LemonTVs.ico')">
+    <ApplicationIcon>..\..\assets\icon\LemonTVs.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="PolySharp" Version="1.15.0" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="PresentationCore" />
+    <Reference Include="PresentationFramework" />
+    <Reference Include="WindowsBase" />
+    <Reference Include="System.Xaml" />
+    <Reference Include="System.Core" />
+  </ItemGroup>
+
+  <!-- 图标与标志图编进程序集（缺文件时跳过，运行时找不到就不显示） -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\assets\icon\LemonTVs.ico" LogicalName="LemonTVs.ico" Condition="Exists('..\..\assets\icon\LemonTVs.ico')" />
+    <EmbeddedResource Include="..\..\assets\icon\mark-64.png" LogicalName="mark-64.png" Condition="Exists('..\..\assets\icon\mark-64.png')" />
+    <EmbeddedResource Include="..\..\assets\icon\mark-128.png" LogicalName="mark-128.png" Condition="Exists('..\..\assets\icon\mark-128.png')" />
+    <EmbeddedResource Include="..\..\assets\icon\png\128.png" LogicalName="icon-128.png" Condition="Exists('..\..\assets\icon\png\128.png')" />
+  </ItemGroup>
+</Project>
