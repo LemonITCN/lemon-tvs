@@ -83,7 +83,7 @@ const char *ltv_version(void);
 | `channels.set_enabled` | `{id, enabled}` | 频道列表 |
 | `channels.test` | `{id}` | `{ok:true,resources}` 或 `{ok:false,error}` |
 | `channels.reset` | – | 恢复默认频道后的列表 |
-| `settings.get` | – | `{proxy_mode, proxy_url, result_limit, check_on_open, system_proxy, effective_proxy}` |
+| `settings.get` | – | `{proxy_mode, proxy_url, result_limit, check_on_open, filter_invalid, system_proxy, effective_proxy}`。`filter_invalid`（默认开）：搜索时先检测链接，失效的不返回 |
 | `settings.set` | 上面任意可写字段 | 新设置。`proxy_mode`：`system` 跟随系统 / `none` 不用代理 / `custom` 用 `proxy_url` |
 | `drives.list` | – | `[{provider,name,enabled,configured,active,folder,folder_hint,fields:[{key,set}]}]`（凭据本身永不返回） |
 | `drives.set` | `{provider, enabled?, folder?, cookie?, client_id?, device_id?, refresh_token?}` | drives.list。字段不传 = 不改；传空字符串 = 清除 |
@@ -107,6 +107,8 @@ const char *ltv_version(void);
 {"type":"delivery.update","delivery":{Delivery}}
 {"type":"mcp.status","status":{…mcp.status…}}
 ```
+
+搜索结果默认已过滤失效链接（夸克 / UC / 百度 / 阿里精确检测，有效的 6 小时内不重测）；`url` 已含提取码参数（百度 / 迅雷 / 123 为 `pwd`，115 为 `password`），界面「复制链接」只复制 `url`。
 
 同一资源可能在多个批次里出现（本地索引 + 频道），界面按 `id` 去重，后到的覆盖先到的；列表按 `updated_at` 倒序。
 

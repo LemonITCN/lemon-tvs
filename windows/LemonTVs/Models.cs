@@ -45,7 +45,7 @@ internal sealed class Res
         if (o.HealthStatus != "UNKNOWN" || HealthStatus.Length == 0) HealthStatus = o.HealthStatus;
     }
 
-    /// <summary>复制到剪贴板的文字：有提取码时为「地址 提取码: xxxx」</summary>
+    /// <summary>复制到剪贴板的文字：只要完整地址（提取码已由内核写进支持的网盘地址）</summary>
     public string CopyText => Fmt.LinkText(Url, Password);
 
     /// <summary>来源显示：tg:xxx → @xxx，local → 本地索引</summary>
@@ -75,7 +75,7 @@ internal sealed class Delivery
 
 internal static class Fmt
 {
-    public static string LinkText(string url, string password) => string.IsNullOrEmpty(password) ? url : url + " 提取码: " + password;
+    public static string LinkText(string url, string password) => url; // 只复制完整地址，提取码已写进地址
 
     public static string Source(string source)
     {

@@ -142,7 +142,7 @@ final class DetailPanel: NSView {
         [label("提取码", size: 12, weight: .semibold, color: Theme.secondary), pwdField, pwdCopy].forEach { pwdRow.addArrangedSubview($0) }
         copyButton.target = self
         copyButton.action = #selector(copyLink)
-        copyButton.toolTip = "复制分享地址（有提取码时一起复制）"
+        copyButton.toolTip = "复制分享地址"
         openButton.target = self
         openButton.action = #selector(openLink)
         openButton.toolTip = "在浏览器中打开"
@@ -418,8 +418,7 @@ final class DetailPanel: NSView {
 
     @objc private func copyDelivery() {
         guard let d = delivery, let u = d["url"] as? String else { return }
-        let pwd = d["password"] as? String ?? ""
-        Clipboard.copy(pwd.isEmpty ? u : "\(u) 提取码: \(pwd)")
+        Clipboard.copy(u)
         driveCopy.flash()
         onCopied?()
     }

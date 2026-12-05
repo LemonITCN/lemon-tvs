@@ -113,13 +113,9 @@ pub fn highlight(text: &str, query: &str, fg: &str, bg: &str) -> String {
     out
 }
 
-/// 复制用的文字：「地址」，有提取码时「地址 提取码: xxxx」
-pub fn link_text(url: &str, password: &str) -> String {
-    if password.is_empty() {
-        url.to_string()
-    } else {
-        format!("{url} 提取码: {password}")
-    }
+/// 复制用的文字：只要完整地址（支持的网盘内核已把提取码写进地址），粘到浏览器直接能打开
+pub fn link_text(url: &str, _password: &str) -> String {
+    url.to_string()
 }
 
 pub fn copy(w: &impl IsA<gtk::Widget>, text: &str) {

@@ -43,7 +43,7 @@ const TOOLS: &[Tool] = &[
         name: "search_resources",
         method: "search",
         title: "搜索网盘资源",
-        description: "按关键词搜索公开分享的网盘资源（本地索引 + 已启用的 Telegram 公开频道）。返回每条资源的 id、标题、说明、网盘、原始分享链接与提取码、来源与更新时间、有效性状态。多个词用空格分隔，每个词都要命中。",
+        description: "按关键词搜索公开分享的网盘资源（本地索引 + 已启用的 Telegram 公开频道）。默认先检测链接有效性，已失效的不返回。返回每条资源的 id、标题、说明、网盘、原始分享链接与提取码、来源与更新时间、有效性状态。多个词用空格分隔，每个词都要命中。",
         schema: || {
             obj(
                 json!({
@@ -96,7 +96,8 @@ const TOOLS: &[Tool] = &[
                     "proxy_mode": {"type": "string", "enum": ["system", "none", "custom"], "description": "system=跟随系统代理，none=直连，custom=用 proxy_url"},
                     "proxy_url": {"type": "string", "description": "例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080"},
                     "result_limit": {"type": "integer", "minimum": 20, "maximum": 2000},
-                    "check_on_open": {"type": "boolean", "description": "界面打开资源时自动检测有效性"}
+                    "check_on_open": {"type": "boolean", "description": "界面打开资源时自动检测有效性"},
+                    "filter_invalid": {"type": "boolean", "description": "搜索时先检测链接、不返回已失效的（默认开）"}
                 }),
                 &[],
             )

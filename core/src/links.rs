@@ -169,8 +169,12 @@ pub fn parse_share_link(raw: &str, nearby: &str) -> Option<ParsedLink> {
     if provider == "aliyun" {
         let _ = u.set_host(Some("www.alipan.com"));
     }
+    // 支持的网盘把提取码写进地址，复制后粘到浏览器直接能打开
     if !password.is_empty() && matches!(provider, "baidu" | "xunlei" | "123") {
         set_query(&mut u, "pwd", Some(&password));
+    }
+    if !password.is_empty() && provider == "115" {
+        set_query(&mut u, "password", Some(&password));
     }
     for k in ["utm_source", "utm_medium", "utm_campaign", "from", "entry"] {
         if query(&u, k).is_some() || u.query_pairs().any(|(kk, _)| kk == k) {
@@ -257,6 +261,14 @@ mod tests {
         let l = parse_share_link("https://pan.baidu.com/share/init?surl=XyZ", "密码: 1234").unwrap();
         assert_eq!(l.share_id, "1XyZ");
         assert_eq!(l.url, "https://pan.baidu.com/s/1XyZ?pwd=1234");
+    }
+
+    #[test]
+    fn password_goes_into_url() {
+        let l = parse_share_link("https://pan.baidu.com/s/11Gss7psZCewwbpXR5sNuag?pwd=yptv", " 提取码: yptv").unwrap();
+        assert_eq!(l.url, "https://pan.baidu.com/s/11Gss7psZCewwbpXR5sNuag?pwd=yptv");
+        let l = parse_share_link("https://115.com/s/sw3abc", " 访问码：k9x2").unwrap();
+        assert_eq!(l.url, "https://115.com/s/sw3abc?password=k9x2");
     }
 
     #[test]

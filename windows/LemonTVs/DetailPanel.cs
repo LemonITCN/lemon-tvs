@@ -151,7 +151,7 @@ internal sealed class DetailPanel : Border
         btns.ColumnDefinitions.Add(Ui.Col(-1));
         btns.ColumnDefinitions.Add(Ui.Col(10));
         btns.ColumnDefinitions.Add(Ui.Col(Ui.Auto));
-        var copy = Ui.Button("复制链接", () => owner.CopyLink(r), Icons.Copy, primary: true, tip: r.Password.Length > 0 ? "复制地址和提取码" : "复制分享地址");
+        var copy = Ui.Button("复制链接", () => owner.CopyLink(r), Icons.Copy, primary: true, tip: "复制分享地址");
         copy.Height = 34;
         btns.Children.Add(Ui.At(copy, 0, 0));
         var open = Ui.Button("打开", () => Ui.OpenUrl(r.Url), Icons.OpenInBrowser, tip: "在浏览器打开");

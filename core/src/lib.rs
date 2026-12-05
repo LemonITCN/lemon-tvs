@@ -109,6 +109,7 @@ impl Core {
             "proxy_url": v["proxy_url"].as_str().unwrap_or(""),
             "result_limit": v["result_limit"].as_u64().unwrap_or(300),
             "check_on_open": v["check_on_open"].as_bool().unwrap_or(true),
+            "filter_invalid": v["filter_invalid"].as_bool().unwrap_or(true),
             "system_proxy": net::system_proxy(),
             "effective_proxy": net::effective_proxy(),
         })
@@ -142,6 +143,9 @@ impl Core {
         if let Some(b) = p["check_on_open"].as_bool() {
             v["check_on_open"] = json!(b);
         }
+        if let Some(b) = p["filter_invalid"].as_bool() {
+            v["filter_invalid"] = json!(b);
+        }
         self.db.set_setting("app", &v)?;
         self.apply_proxy();
         telegram::clear_cache();
@@ -168,11 +172,14 @@ impl Core {
         let q = q.trim();
         let keep = |r: &Resource| providers.is_empty() || providers.iter().any(|p| p == &r.provider);
         let limit = self.result_limit();
+        let filter = self.settings()["filter_invalid"].as_bool().unwrap_or(true);
+        // 过滤失效链接：先检测（有缓存），失效的不返回
+        let clean = |items: Vec<Resource>| if filter { checker::validate(self, items) } else { items };
         if !q.is_empty() {
             self.db.record_search(q);
         }
         let local: Vec<Resource> = self.db.search_local(q, limit).into_iter().filter(|r| keep(r)).collect();
-        on_batch("local", local, None);
+        on_batch("local", clean(local), None);
         let channels = self.db.channels(true);
         net::map_concurrent(&channels, 4, |ch| {
             if cancel.load(Ordering::Relaxed) {
@@ -182,7 +189,11 @@ impl Core {
             match telegram::search_channel(self, &ch.id, q) {
                 Ok(items) => {
                     if !cancel.load(Ordering::Relaxed) {
-                        on_batch(&source, items.into_iter().filter(|r| keep(r)).collect(), None)
+                        let items: Vec<Resource> = items.into_iter().filter(|r| keep(r)).collect();
+                        let items = clean(items);
+                        if !cancel.load(Ordering::Relaxed) {
+                            on_batch(&source, items, None)
+                        }
                     }
                 }
                 Err(e) => {

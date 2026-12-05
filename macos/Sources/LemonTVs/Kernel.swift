@@ -178,10 +178,8 @@ struct Resource {
         self.provider = provider; self.source = source; self.sourceURL = sourceURL; self.updatedAt = updatedAt; self.health = health
     }
 
-    /// 复制用文本：「地址」或「地址 提取码: xxxx」
-    var copyText: String {
-        password.isEmpty ? url : "\(url) 提取码: \(password)"
-    }
+    /// 复制用文本：只复制完整地址（支持的网盘内核已把提取码写进地址），粘到浏览器直接能打开
+    var copyText: String { url }
 
     var sourceLabel: String { Fmt.source(source) }
 }
