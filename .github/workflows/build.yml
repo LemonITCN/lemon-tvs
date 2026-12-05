@@ -117,6 +117,12 @@ jobs:
           security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KC"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC" >/dev/null
           rm -f "$RUNNER_TEMP/cert.p12"
+          # 钥匙串加进搜索列表；自签名证书在 runner 上设为代码签名受信任（只影响这台临时机器）
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          security find-certificate -c "$IDENTITY" -p "$KC" > "$RUNNER_TEMP/cert.pem"
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/cert.pem"
+          rm -f "$RUNNER_TEMP/cert.pem"
           security find-identity -p codesigning "$KC" || true
           # 自签名证书不受系统信任，按名字找不到「有效身份」；用证书 SHA-1 指纹签名
           HASH="$(security find-certificate -c "$IDENTITY" -Z "$KC" | awk '/SHA-1/{print $NF; exit}')"
