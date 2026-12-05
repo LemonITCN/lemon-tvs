@@ -134,7 +134,12 @@ pub fn parse_share_link(raw: &str, nearby: &str) -> Option<ParsedLink> {
             ("tianyi", id)
         }
         "caiyun.139.com" | "yun.139.com" => {
+            // 新版分享页把 ID 放在 # 后面：/shareweb/#/w/i/<ID>
+            let frag = u.fragment().unwrap_or("").to_string();
             let mut id = cap(&MOBILE_PATH, &path);
+            if id.is_empty() {
+                id = cap(&MOBILE_PATH, &frag);
+            }
             if id.is_empty() {
                 id = query(&u, "linkID")
                     .or_else(|| query(&u, "shareId"))
@@ -161,7 +166,10 @@ pub fn parse_share_link(raw: &str, nearby: &str) -> Option<ParsedLink> {
         .or_else(|| CODES.captures(nearby).and_then(|c| c.get(1)).map(|m| m.as_str().to_string()))
         .unwrap_or_default();
     let _ = u.set_scheme("https");
-    u.set_fragment(None);
+    let keep_fragment = provider == "mobile" && u.fragment().is_some_and(|f| f.contains(&id));
+    if !keep_fragment {
+        u.set_fragment(None);
+    }
     if provider == "baidu" && u.path() == "/share/init" {
         u.set_path(&format!("/s/{id}"));
         u.set_query(None);
@@ -269,6 +277,14 @@ mod tests {
         assert_eq!(l.url, "https://pan.baidu.com/s/11Gss7psZCewwbpXR5sNuag?pwd=yptv");
         let l = parse_share_link("https://115.com/s/sw3abc", " 访问码：k9x2").unwrap();
         assert_eq!(l.url, "https://115.com/s/sw3abc?password=k9x2");
+    }
+
+    #[test]
+    fn mobile_hash_link() {
+        let l = parse_share_link("https://yun.139.com/shareweb/#/w/i/2qiz1A2b3c", "").unwrap();
+        assert_eq!(l.provider, "mobile");
+        assert_eq!(l.share_id, "2qiz1A2b3c");
+        assert_eq!(l.url, "https://yun.139.com/shareweb/#/w/i/2qiz1A2b3c");
     }
 
     #[test]

@@ -71,7 +71,7 @@ pub fn find(id: &str) -> Option<&'static dyn Site> {
 
 /// GET 文本（浏览器 UA）
 pub fn get_text(url: &str) -> Result<String, String> {
-    let r = net::send(Request::get(url).header("User-Agent", net::UA_BROWSER).header("Accept", "text/html,application/json;q=0.9,*/*;q=0.8").timeout(10))?;
+    let r = net::send(Request::get(url).header("User-Agent", net::UA_BROWSER).header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8").timeout(10))?;
     if !r.ok() {
         return Err(format!("HTTP {}", r.status));
     }
