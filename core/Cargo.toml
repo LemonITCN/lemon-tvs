@@ -21,3 +21,6 @@ sha2 = "0.10"
 base64 = "0.22"
 percent-encoding = "2"
 time = { version = "0.3", features = ["formatting", "parsing"] }
+md-5 = "0.10"
+aes = "0.8"
+cbc = "0.1"

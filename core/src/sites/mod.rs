@@ -59,9 +59,10 @@ mod b2;
 mod b3;
 mod b4;
 mod ikantv;
+mod pansou;
 
 pub static ALL: LazyLock<Vec<&'static dyn Site>> =
-    LazyLock::new(|| [&[&ikantv::X as &dyn Site][..], b1::SITES, b2::SITES, b3::SITES, b4::SITES].concat());
+    LazyLock::new(|| [&[&ikantv::X as &dyn Site, &pansou::X][..], b1::SITES, b2::SITES, b3::SITES, b4::SITES].concat());
 
 pub fn find(id: &str) -> Option<&'static dyn Site> {
     ALL.iter().copied().find(|s| s.id() == id)

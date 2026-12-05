@@ -6,11 +6,11 @@
 
 ---
 
-- **搜索**：直接读取 Telegram 公开频道（可自行增删）并建立本机索引，本机结果立刻出现，频道结果陆续追加。
+- **搜索**：80 多个 Telegram 公开频道 + 30 多个影视 / 盘搜网站（参考 [PanSou](https://github.com/fish2018/pansou) 的插件用 Rust 重写）+ 本机索引，并发搜索、陆续追加。
 - **获取链接**：夸克、百度、迅雷、阿里、UC、天翼、移动、115、123、PikPak、光鸭、磁力、ED2K，自动识别提取码，复制、二维码、浏览器打开。
-- **有效性检测**：夸克、迅雷精确检测；其他网盘按页面状态判断。网络失败或要验证时显示「未知」，不会误报失效。
+- **只给能用的链接**：夸克、UC、百度、阿里、迅雷、PikPak、天翼、123、115、移动、光鸭 11 种网盘逐条匿名判活（失效、已取消、文件被删光、提取码不对都算不能用），默认只显示确认有效的；结果缓存，重复搜索很快。
 - **转存到自己的网盘再分享（可选）**：在设置里填写自己的夸克 / 百度 Cookie 或迅雷授权并启用后，「获取链接」会先转存到你的网盘，再生成你自己的分享链接；没有配置就直接给原始分享链接。
-- **MCP**：全部功能都能交给 AI 调用（23 个工具），支持 stdio 和本机 HTTP 两种方式。
+- **MCP**：全部功能都能交给 AI 调用（25 个工具），支持 stdio 和本机 HTTP 两种方式。
 - **三端原生**：macOS（Swift + AppKit）、Windows（C# + WPF）、Linux（Rust + GTK 4），业务逻辑是同一个 Rust 内核，常驻内存小。
 
 ## 下载
@@ -51,7 +51,7 @@ macOS 版用自签名证书签名，第一次打开请在「访达」里右键 L
 
 **HTTP**：在 设置 → MCP 里打开「HTTP 服务」，地址 `http://127.0.0.1:17321/mcp`，请求头 `Authorization: Bearer <令牌>`。只监听本机。
 
-工具：`search_resources`、`get_resource`、`get_link`、`get_delivery`、`list_deliveries`、`check_link`、`parse_share_links`、`list_channels`、`add_channel`、`remove_channel`、`set_channel_enabled`、`test_channel`、`reset_channels`、`get_settings`、`update_settings`、`list_drives`、`configure_drive`、`test_drive`、`search_history`、`clear_search_history`、`index_stats`、`clear_index`、`app_info`。
+工具：`search_resources`、`get_resource`、`get_link`、`get_delivery`、`list_deliveries`、`check_link`、`parse_share_links`、`list_channels`、`add_channel`、`remove_channel`、`set_channel_enabled`、`test_channel`、`reset_channels`、`get_settings`、`update_settings`、`list_drives`、`configure_drive`、`test_drive`、`search_history`、`clear_search_history`、`index_stats`、`clear_index`、`list_sites`、`set_site_enabled`、`app_info`。
 
 ## 命令行
 

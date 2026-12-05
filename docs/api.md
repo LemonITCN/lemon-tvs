@@ -40,11 +40,11 @@ const char *ltv_version(void);
   "password": "",                       // 提取码，可能为空
   "provider": "quark",                  // 见 app.info 的 providers
   "share_id": "b5578950b8ac",
-  "source": "tg:Quark_Movies",          // local 以外都是 tg:<频道>
+  "source": "tg:Quark_Movies",          // local / tg:<频道> / site:<网站 id>
   "source_url": "https://t.me/Quark_Movies/1234",
   "discovered_at": "2026-12-05T06:00:00.000Z",
   "updated_at": "2026-12-05T06:00:00.000Z",
-  "health_status": "UNKNOWN",           // UNKNOWN / VALID / INVALID
+  "health_status": "VALID",             // VALID 可用 / INVALID 失效 / LOCKED 需要或提取码不对 / UNKNOWN 未检测或检测不了
   "health_checked_at": null
 }
 ```
@@ -83,11 +83,13 @@ const char *ltv_version(void);
 | `channels.set_enabled` | `{id, enabled}` | 频道列表 |
 | `channels.test` | `{id}` | `{ok:true,resources}` 或 `{ok:false,error}` |
 | `channels.reset` | – | 恢复默认频道后的列表 |
-| `settings.get` | – | `{proxy_mode, proxy_url, result_limit, check_on_open, filter_invalid, system_proxy, effective_proxy}`。`filter_invalid`（默认开）：搜索时先检测链接，失效的不返回 |
+| `settings.get` | – | `{proxy_mode, proxy_url, result_limit, check_on_open, filter_invalid, strict_filter, system_proxy, effective_proxy}`。`filter_invalid`（默认开）：搜索时先检测链接；`strict_filter`（默认开）：只返回检测确认有效的（失效、锁住、检测不了的磁力 / ED2K 都不返回） |
 | `settings.set` | 上面任意可写字段 | 新设置。`proxy_mode`：`system` 跟随系统 / `none` 不用代理 / `custom` 用 `proxy_url` |
 | `drives.list` | – | `[{provider,name,enabled,configured,active,folder,folder_hint,fields:[{key,set}]}]`（凭据本身永不返回） |
 | `drives.set` | `{provider, enabled?, folder?, cookie?, client_id?, device_id?, refresh_token?}` | drives.list。字段不传 = 不改；传空字符串 = 清除 |
 | `drives.test` | `{provider}` | `{ok, account}`，失败走 error |
+| `sites.list` | – | `[{id,name,home,enabled}]` 网站来源 |
+| `sites.set_enabled` | `{id, enabled}` | sites.list |
 | `history.list` | `{limit?}` | `[{keyword,count,last_searched}]` |
 | `history.clear` | `{keyword?}` | `{ok}` |
 | `index.stats` | – | `{total, by_provider:[{provider,count}]}` |
@@ -108,7 +110,7 @@ const char *ltv_version(void);
 {"type":"mcp.status","status":{…mcp.status…}}
 ```
 
-搜索结果默认已过滤失效链接（夸克 / UC / 百度 / 阿里精确检测，有效的 6 小时内不重测）；`url` 已含提取码参数（百度 / 迅雷 / 123 为 `pwd`，115 为 `password`），界面「复制链接」只复制 `url`。
+搜索结果默认只含检测确认有效的链接（11 种网盘匿名判活，方法见 docs/research-sources.md；有效的 6 小时内不重测）。开始搜索 12 秒内测完的先交，没测完的继续测、有效的稍后再补一批（同一 source 可能有多个 batch）；`url` 已含提取码参数（百度 / 迅雷 / 123 为 `pwd`，115 为 `password`），界面「复制链接」只复制 `url`。
 
 同一资源可能在多个批次里出现（本地索引 + 频道），界面按 `id` 去重，后到的覆盖先到的；列表按 `updated_at` 倒序。
 
@@ -116,4 +118,4 @@ const char *ltv_version(void);
 
 - stdio：AI 客户端配置 `{"command": "<stdio_command>", "args": ["mcp"]}`。
 - HTTP：界面里打开后监听 `http://127.0.0.1:<端口>/mcp`（默认 17321），请求头 `Authorization: Bearer <令牌>`；只接受本机 Host / Origin。
-- 工具（23 个）：search_resources、get_resource、get_link、get_delivery、list_deliveries、check_link、parse_share_links、list_channels、add_channel、remove_channel、set_channel_enabled、test_channel、reset_channels、get_settings、update_settings、list_drives、configure_drive、test_drive、search_history、clear_search_history、index_stats、clear_index、app_info。
+- 工具（25 个，含 list_sites、set_site_enabled）：search_resources、get_resource、get_link、get_delivery、list_deliveries、check_link、parse_share_links、list_channels、add_channel、remove_channel、set_channel_enabled、test_channel、reset_channels、get_settings、update_settings、list_drives、configure_drive、test_drive、search_history、clear_search_history、index_stats、clear_index、app_info。

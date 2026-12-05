@@ -76,7 +76,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool { name: "get_delivery", method: "delivery.get", title: "转存进度", description: "按转存记录 id 查询转存进度与结果。", schema: || obj(json!({"id": {"type": "string"}}), &["id"]), read_only: true },
     Tool { name: "list_deliveries", method: "delivery.list", title: "转存记录", description: "最近的转存记录（新的在前）。", schema: || obj(json!({"limit": {"type": "integer", "minimum": 1, "maximum": 500}}), &[]), read_only: true },
-    Tool { name: "check_link", method: "resource.check", title: "检测链接有效性", description: "检测资源的分享链接是否还有效，返回 VALID / INVALID / UNKNOWN（网络失败或需要验证时为 UNKNOWN，不会误报失效）。", schema: id_only, read_only: false },
+    Tool { name: "check_link", method: "resource.check", title: "检测链接有效性", description: "检测资源的分享链接是否还有效，返回 VALID（可用）/ INVALID（失效）/ LOCKED（需要提取码或提取码不对）/ UNKNOWN（网络失败、限流或磁力等无法检测）。", schema: id_only, read_only: false },
     Tool { name: "parse_share_links", method: "link.parse", title: "解析分享链接", description: "从任意文字中识别网盘分享链接（夸克、百度、迅雷、阿里、UC、天翼、移动、115、123、PikPak、光鸭、磁力、ED2K），取出规范化地址与附近的提取码。", schema: || obj(json!({"text": {"type": "string"}}), &["text"]), read_only: true },
     Tool { name: "list_channels", method: "channels.list", title: "频道列表", description: "列出搜索用的 Telegram 公开频道（是否启用、上次同步、上次错误、已索引资源数）。", schema: empty, read_only: true },
     Tool { name: "add_channel", method: "channels.add", title: "添加频道", description: "添加一个 Telegram 公开频道作为搜索来源（已存在则重新启用）。", schema: || obj(json!({"id": {"type": "string", "description": "频道用户名或 t.me 链接"}, "name": {"type": "string", "description": "显示名，可省略"}}), &["id"]), read_only: false },
@@ -99,7 +99,8 @@ const TOOLS: &[Tool] = &[
                     "proxy_url": {"type": "string", "description": "例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080"},
                     "result_limit": {"type": "integer", "minimum": 20, "maximum": 2000},
                     "check_on_open": {"type": "boolean", "description": "界面打开资源时自动检测有效性"},
-                    "filter_invalid": {"type": "boolean", "description": "搜索时先检测链接、不返回已失效的（默认开）"}
+                    "filter_invalid": {"type": "boolean", "description": "搜索时先检测链接、不返回已失效的（默认开）"},
+                    "strict_filter": {"type": "boolean", "description": "严格过滤：只返回检测确认有效的链接（检测失败的、磁力 / ED2K 等无法检测的都不返回，默认开）"}
                 }),
                 &[],
             )

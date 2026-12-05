@@ -11,24 +11,20 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::Mutex;
 
-/// 默认搜索频道（取自 fish2018/pansou 的推荐配置，MIT；去掉了已不能公开预览的）
+/// 默认搜索频道（取自 fish2018/pansou 的推荐配置，MIT；按 docs/research-sources.md 的实测去掉了已死 / 停更 / 无链接的）
 pub const DEFAULT_CHANNELS: &[&str] = &[
-    "tgsearchers7", "Aliyun_4K_Movies", "yunpanx", "yp123pan", "yunpanxunlei", "tianyifc", "peccxinpd",
-    "gotopan", "PanjClub", "baicaoZY", "MCPH02", "MCPH03", "bdwpzhpd", "Q66Share", "ucwpzy", "shareAliyun",
-    "Quark_Movies", "XiangxiuNBB", "ucquark", "xx123pan", "yingshifenxiang123", "zyfb123", "Lsp115",
-    "taoxgzy", "Channel_Shares_115", "vip115hot", "wp123zy", "yunpan139", "yunpan189", "yunpanuc",
-    "yydf_hzl", "leoziyuan", "yoyokuakeduanju", "TG654TG", "QukanMovie", "yeqingjie_GJG666",
-    "movielover8888_film3", "Baidu_netdisk", "D_wusun", "FLMdongtianfudi", "KaiPanshare", "rjyxfx",
-    "PikPak_Share_Channel", "newproductsourcing", "QuarkFree", "yunpanNB", "kkdj001", "xxzlzn",
-    "pxyunpanxunlei", "jxwpzy", "kuakedongman", "xiangnikanj", "solidsexydoll", "guoman4K", "zdqxm",
-    "kduanju", "cilidianying", "CBduanju", "SharePanFilms", "dzsgx", "BooksRealm", "douerpan",
-    "Netdisk_Movies", "yunpanquark", "ciliziyuanku", "jzmm_123pan", "wpan8", "mqte5", "regengguangya",
-    "regeng115", "regeng123", "yy80986098", "pan_guangya", "guangyapan_episode", "guangya_hdhive",
-    "guangyapindao", "quark_res", "dianying4k", "tgbokee", "ucshare", "gokuapan", "WFYSFX03", "gimy100",
-    "gimy115iso", "fcij5", "xvth5", "xuexiziliaobaibaoku", "phzvip", "jdbigdiscount", "youxigs",
-    "zhoulanziyuan", "seedhub_pro", "jnjy_5", "xxziliao", "wpzyk", "jpnd5", "XunLeiPinDao", "a123fxme",
-    "WPpindao", "kuyupan", "djya5", "zh_vip", "guangyaya2026", "alyp_17362", "baidyunpan", "yunpans",
-    "rbzhwpzy", "Panzi88com",
+    "tgsearchers7", "Aliyun_4K_Movies", "yunpanx", "yp123pan", "yunpanxunlei", "peccxinpd", "gotopan",
+    "PanjClub", "baicaoZY", "MCPH03", "bdwpzhpd", "shareAliyun", "Quark_Movies", "XiangxiuNBB", "ucquark",
+    "xx123pan", "zyfb123", "vip115hot", "yunpan139", "yunpanuc", "yydf_hzl", "leoziyuan", "yoyokuakeduanju",
+    "TG654TG", "QukanMovie", "yeqingjie_GJG666", "Baidu_netdisk", "D_wusun", "FLMdongtianfudi",
+    "KaiPanshare", "rjyxfx", "newproductsourcing", "QuarkFree", "kkdj001", "jxwpzy", "kuakedongman",
+    "xiangnikanj", "solidsexydoll", "guoman4K", "kduanju", "SharePanFilms", "dzsgx", "BooksRealm",
+    "douerpan", "Netdisk_Movies", "jzmm_123pan", "wpan8", "mqte5", "regengguangya", "yy80986098",
+    "pan_guangya", "guangyapan_episode", "guangya_hdhive", "guangyapindao", "quark_res", "tgbokee",
+    "ucshare", "WFYSFX03", "fcij5", "xvth5", "xuexiziliaobaibaoku", "phzvip", "jdbigdiscount", "youxigs",
+    "zhoulanziyuan", "seedhub_pro", "jnjy_5", "xxziliao", "wpzyk", "jpnd5", "XunLeiPinDao", "WPpindao",
+    "kuyupan", "djya5", "zh_vip", "guangyaya2026", "alyp_17362", "rbzhwpzy", "Panzi88com",
+    "PikPakShareChannel", "tgsearchers3", "pikpakpan",
 ];
 
 pub struct Db {
@@ -169,6 +165,19 @@ impl Db {
             }
             db.set_setting("channels_v2", &Value::Bool(true))?;
         }
+        // 2026-12：按实测去掉已死、停更、只发广告的默认频道，补上新的（只做一次）
+        if db.get_setting("initialized").is_some() && db.get_setting("channels_v3").is_none() {
+            {
+                let c = db.conn.lock().unwrap();
+                for id in ["CBduanju", "Channel_Shares_115", "Lsp115", "MCPH02", "PikPak_Share_Channel", "Q66Share", "a123fxme", "baidyunpan", "cilidianying", "ciliziyuanku", "dianying4k", "gimy100", "gimy115iso", "gokuapan", "movielover8888_film3", "pxyunpanxunlei", "regeng115", "regeng123", "taoxgzy", "tianyifc", "ucwpzy", "wp123zy", "xxzlzn", "yingshifenxiang123", "yunpan189", "yunpanNB", "yunpanquark", "yunpans", "zdqxm"] {
+                    let _ = c.execute("DELETE FROM channels WHERE id=?1", params![id]);
+                }
+                for id in DEFAULT_CHANNELS {
+                    let _ = c.execute("INSERT OR IGNORE INTO channels(id,name) VALUES(?1,?1)", params![id]);
+                }
+            }
+            db.set_setting("channels_v3", &Value::Bool(true))?;
+        }
         if db.get_setting("initialized").is_none() {
             {
                 let c = db.conn.lock().unwrap();
@@ -178,6 +187,7 @@ impl Db {
             }
             db.set_setting("initialized", &Value::Bool(true))?;
             db.set_setting("channels_v2", &Value::Bool(true))?;
+            db.set_setting("channels_v3", &Value::Bool(true))?;
         }
         Ok(db)
     }
@@ -323,7 +333,7 @@ impl Db {
     /// 本地索引搜索：每个词都要命中标题或说明；已确认失效的不返回
     pub fn search_local(&self, q: &str, limit: usize) -> Vec<Resource> {
         let terms: Vec<&str> = q.split_whitespace().take(8).collect();
-        let mut sql = String::from("SELECT * FROM resources WHERE health_status<>'INVALID'");
+        let mut sql = String::from("SELECT * FROM resources WHERE health_status NOT IN ('INVALID','LOCKED')");
         let mut values: Vec<String> = vec![];
         for t in &terms {
             sql.push_str(" AND (title LIKE ? ESCAPE '\\' OR note LIKE ? ESCAPE '\\')");

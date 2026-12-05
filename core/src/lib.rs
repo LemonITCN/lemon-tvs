@@ -111,6 +111,7 @@ impl Core {
             "result_limit": v["result_limit"].as_u64().unwrap_or(300),
             "check_on_open": v["check_on_open"].as_bool().unwrap_or(true),
             "filter_invalid": v["filter_invalid"].as_bool().unwrap_or(true),
+            "strict_filter": v["strict_filter"].as_bool().unwrap_or(true),
             "system_proxy": net::system_proxy(),
             "effective_proxy": net::effective_proxy(),
         })
@@ -147,6 +148,9 @@ impl Core {
         if let Some(b) = p["filter_invalid"].as_bool() {
             v["filter_invalid"] = json!(b);
         }
+        if let Some(b) = p["strict_filter"].as_bool() {
+            v["strict_filter"] = json!(b);
+        }
         self.db.set_setting("app", &v)?;
         self.apply_proxy();
         telegram::clear_cache();
@@ -173,14 +177,36 @@ impl Core {
         let q = q.trim();
         let keep = |r: &Resource| providers.is_empty() || providers.iter().any(|p| p == &r.provider);
         let limit = self.result_limit();
-        let filter = self.settings()["filter_invalid"].as_bool().unwrap_or(true);
-        // 过滤失效链接：先检测（有缓存），失效的不返回
-        let clean = |items: Vec<Resource>| if filter { checker::validate(self, items) } else { items };
+        let st = self.settings();
+        let filter = st["filter_invalid"].as_bool().unwrap_or(true);
+        let strict = st["strict_filter"].as_bool().unwrap_or(true);
+        // 过滤失效链接：先检测（有缓存），只返回可用的；strict 时检测不出结果的也不返回
+        // 从开始搜索算起 12 秒内测完的先交；没测完的继续测，测好的再补一批
+        let deadline = Instant::now() + Duration::from_secs(12);
+        let clean = |items: Vec<Resource>| -> (Vec<Resource>, Vec<Resource>) {
+            if filter {
+                checker::validate(self, items, strict, Some(deadline))
+            } else {
+                (items, vec![])
+            }
+        };
+        let later = |source: &str, pending: Vec<Resource>| {
+            if pending.is_empty() || cancel.load(Ordering::Relaxed) {
+                return;
+            }
+            // 补测也有上限：开始搜索 45 秒后不再开始新的检测
+            let (ok, _) = checker::validate(self, pending, strict, Some(deadline + Duration::from_secs(33)));
+            if !ok.is_empty() && !cancel.load(Ordering::Relaxed) {
+                on_batch(source, ok, None);
+            }
+        };
         if !q.is_empty() {
             self.db.record_search(q);
         }
         let local: Vec<Resource> = self.db.search_local(q, limit).into_iter().filter(|r| keep(r)).collect();
-        on_batch("local", clean(local), None);
+        let (ok, pending) = clean(local);
+        on_batch("local", ok, None);
+        later("local", pending);
         // 频道与网站一起并发
         enum Job {
             Tg(String),
@@ -195,6 +221,7 @@ impl Core {
             if cancel.load(Ordering::Relaxed) {
                 return;
             }
+            let t0 = Instant::now();
             let (source, result) = match job {
                 Job::Tg(id) => (format!("tg:{id}"), telegram::search_channel(self, id, q)),
                 Job::Site(site) => (
@@ -210,10 +237,22 @@ impl Core {
             match result {
                 Ok(items) => {
                     let items: Vec<Resource> = items.into_iter().filter(|r| keep(r)).collect();
-                    let items = clean(items);
+                    let fetched = t0.elapsed();
+                    let n = items.len();
+                    let (items, pending) = clean(items);
+                    if std::env::var_os("LEMON_TVS_TRACE").is_some() {
+                        eprintln!(
+                            "[trace] {source} 抓取 {:.1}s 检测 {:.1}s {n}→{}（待测 {}）",
+                            fetched.as_secs_f32(),
+                            (t0.elapsed() - fetched).as_secs_f32(),
+                            items.len(),
+                            pending.len()
+                        );
+                    }
                     if !cancel.load(Ordering::Relaxed) {
                         on_batch(&source, items, None)
                     }
+                    later(&source, pending);
                 }
                 Err(e) => on_batch(&source, vec![], Some(e)),
             }
@@ -236,14 +275,21 @@ impl Core {
     pub fn search(&self, q: &str, providers: &[String], limit: Option<usize>) -> Value {
         let all: Mutex<Vec<Resource>> = Mutex::new(vec![]);
         let sources: Mutex<Vec<Value>> = Mutex::new(vec![]);
-        let cancel = AtomicBool::new(false);
+        let cancel = Arc::new(AtomicBool::new(false));
+        // 一次拿全部结果的搜索（MCP / 命令行）最多等 45 秒，之后还没测完的不要
+        let timer = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(45));
+            timer.store(true, Ordering::Relaxed);
+        });
         self.search_each(q, providers, &cancel, &|source, items, err| {
             sources.lock().unwrap().push(json!({"source": source, "count": items.len(), "error": err}));
             all.lock().unwrap().extend(items);
         });
         let mut seen = std::collections::HashSet::new();
         let mut items: Vec<Resource> = all.into_inner().unwrap().into_iter().filter(|r| seen.insert(r.id.clone())).collect();
-        items.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        // 确认有效的在前，其次按更新时间
+        items.sort_by(|a, b| (b.health_status == "VALID").cmp(&(a.health_status == "VALID")).then(b.updated_at.cmp(&a.updated_at)));
         let total = items.len();
         items.truncate(limit.unwrap_or_else(|| self.result_limit()));
         json!({"query": q, "total": total, "items": items, "sources": sources.into_inner().unwrap()})
