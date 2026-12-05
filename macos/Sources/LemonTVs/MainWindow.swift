@@ -907,7 +907,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
     var shownResources: [Resource] { shown }
 
     func previewBanner() {
-        query = "凡人修仙传"
+        query = "星港往事"
         searchBox.field.stringValue = query
         searchBox.clearButton.isHidden = false
         channelTotal = 8

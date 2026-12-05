@@ -85,7 +85,7 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         case .failure(let e): record("app.info", false, e.message)
         }
 
-        switch callSync("link.parse", ["text": "凡人修仙传 4K 链接：https://pan.quark.cn/s/b5578950b8ac 提取码：ab12\n百度 https://pan.baidu.com/s/1abcDEFghiJKL?pwd=x7k9"]) {
+        switch callSync("link.parse", ["text": "星港往事 4K 链接：https://pan.quark.cn/s/b5578950b8ac 提取码：ab12\n百度 https://pan.baidu.com/s/1abcDEFghiJKL?pwd=x7k9"]) {
         case .success(let v):
             let links = (v as? JSON)?["links"] as? [JSON] ?? []
             let quark = links.first { $0["provider"] as? String == "quark" }
@@ -283,7 +283,7 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         main.previewReset()
 
         // 结果 + 详情
-        main.loadForPreview(query: "凡人修仙传", items: SelfTest.sample(), channels: 8, errors: [("@wpan8", "连接超时（检查网络或代理设置）")], selectIndex: 0)
+        main.loadForPreview(query: "星港往事", items: SelfTest.sample(), channels: 8, errors: [("@wpan8", "连接超时（检查网络或代理设置）")], selectIndex: 0)
         waitIdle()
         snap(main.window!, "main-results-\(suffix)")
         if let root = main.window?.contentView, let panel = root.subviews.first(where: { $0 is DetailPanel }) {
@@ -369,7 +369,7 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         exit(ok ? 0 : 1)
     }
 
-    static let historySample = ["凡人修仙传", "庆余年 第二季", "哪吒之魔童闹海", "流浪地球2", "三体"]
+    static let historySample = ["星港往事", "山海纪行 第二季", "深海之光", "城市夜航", "北境来信"]
 
     /// 截图用的示例数据（只用于离屏渲染，不写入内核）
     static func sample() -> [Resource] {
@@ -381,23 +381,23 @@ final class SelfTest: NSObject, NSApplicationDelegate {
                      updatedAt: date, health: health)
         }
         let longNote = """
-        名称：凡人修仙传 年番4（\(y)）4K 高码率
-        描述：韩立历经千辛万苦，终于结婴成功，踏上新的修仙之路。本季更新至第 202 集，4K 高码率版本，画质清晰。
+        名称：星港往事 第二季（\(y)）4K 高码率
+        描述：星港往事第二季，全 24 集，4K 高码率版本，画质清晰。
         链接：https://pan.quark.cn/s/b5578950b8a0
         大小：320 GB
-        标签：#凡人修仙传 #国漫 #4K
+        标签：#星港往事 #科幻 #4K
         来自：@Quark_Movies
         投稿：匿名
         频道：@Quark_Movies
         """
         return [
-            r(0, "凡人修仙传 年番4（\(y)）4K 高码率 S01E01 - E202 更新至最新一集 附剧场版与特别篇", "quark", "tg:Quark_Movies", "\(y)-12-05T06:00:00.000Z", "VALID", note: longNote),
-            r(1, "凡人修仙传 真人版 全 30 集 1080P 国语中字", "baidu", "tg:BaiduCloudDisk", "\(y)-12-04T10:00:00.000Z", "UNKNOWN", pwd: "x7k9"),
-            r(2, "凡人修仙传 外海风云 合集", "xunlei", "tg:XunleiPan", "\(y)-11-28T08:00:00.000Z", "INVALID"),
-            r(3, "凡人修仙传（2020）动画 1-200 集 + 剧场版", "aliyun", "local", "\(y)-11-20T08:00:00.000Z", "UNKNOWN"),
-            r(4, "凡人修仙传 第三季 4K", "quark", "tg:QuarkFree", "\(y - 1)-08-02T08:00:00.000Z", "VALID"),
-            r(5, "凡人修仙传 有声书 全集 MP3", "uc", "tg:ucpan", "\(y - 1)-03-15T08:00:00.000Z", "UNKNOWN"),
-            r(6, "凡人修仙传 原著小说 TXT 精校版", "123", "tg:pan123", "\(y - 2)-01-15T08:00:00.000Z", "UNKNOWN"),
+            r(0, "星港往事 第二季（\(y)）4K 高码率 全 24 集 附幕后特辑", "quark", "tg:Quark_Movies", "\(y)-12-05T06:00:00.000Z", "VALID", note: longNote),
+            r(1, "星港往事 第一季 全 20 集 1080P 国语中字", "baidu", "tg:BaiduCloudDisk", "\(y)-12-04T10:00:00.000Z", "UNKNOWN", pwd: "x7k9"),
+            r(2, "星港往事 旧版合集", "xunlei", "tg:XunleiPan", "\(y)-11-28T08:00:00.000Z", "INVALID"),
+            r(3, "星港往事 剧场版 4K", "aliyun", "local", "\(y)-11-20T08:00:00.000Z", "UNKNOWN"),
+            r(4, "星港往事 原声音乐 无损", "quark", "tg:QuarkFree", "\(y - 1)-08-02T08:00:00.000Z", "VALID"),
+            r(5, "星港往事 有声书 全集 MP3", "uc", "tg:ucpan", "\(y - 1)-03-15T08:00:00.000Z", "UNKNOWN"),
+            r(6, "星港往事 设定集 PDF", "123", "tg:pan123", "\(y - 2)-01-15T08:00:00.000Z", "UNKNOWN"),
         ]
     }
 }
