@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = ["core", "ffi", "cli", "linux"]
+# linux 是 GTK4 界面，只在装了 GTK4 开发包的 Linux 上编译
+default-members = ["core", "ffi", "cli"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+authors = ["LemonIT.CN"]
+repository = "https://github.com/LemonITCN/lemon-tvs"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
