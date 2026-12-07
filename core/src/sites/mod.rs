@@ -38,6 +38,8 @@ pub struct Hit {
     /// 发布 / 更新时间（RFC 3339 或 YYYY-MM-DD，可空）
     pub date: String,
     pub links: Vec<ParsedLink>,
+    /// 文件大小（种子站给的，如「1.75 GB」）
+    pub size: String,
 }
 
 impl Hit {
@@ -49,6 +51,7 @@ impl Hit {
             page: page.to_string(),
             date: String::new(),
             links: extract_links(text_with_links, hrefs),
+            size: String::new(),
         }
     }
 }
@@ -58,11 +61,17 @@ mod b1;
 mod b2;
 mod b3;
 mod b4;
+mod dl;
 mod ikantv;
 mod pansou;
 
 pub static ALL: LazyLock<Vec<&'static dyn Site>> =
-    LazyLock::new(|| [&[&ikantv::X as &dyn Site, &pansou::X][..], b1::SITES, b2::SITES, b3::SITES, b4::SITES].concat());
+    LazyLock::new(|| [&[&ikantv::X as &dyn Site, &pansou::X][..], b1::SITES, b2::SITES, b3::SITES, b4::SITES, dl::SITES].concat());
+
+/// 下载类来源（种子站）：结果放在「下载」分区
+pub fn is_download_site(id: &str) -> bool {
+    dl::SITES.iter().any(|s| s.id() == id) || id == "clmao"
+}
 
 pub fn find(id: &str) -> Option<&'static dyn Site> {
     ALL.iter().copied().find(|s| s.id() == id)
@@ -138,6 +147,7 @@ pub fn search_site(site: &dyn Site, q: &str) -> Result<Vec<Candidate>, String> {
                 source: format!("site:{}", site.id()),
                 source_url: if h.page.is_empty() { site.home().to_string() } else { h.page.clone() },
                 discovered_at: date.clone(),
+                size: h.size.clone(),
             });
         }
     }

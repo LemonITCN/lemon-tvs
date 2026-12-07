@@ -44,6 +44,7 @@ impl Site for PanSou {
                         page: "https://so.252035.xyz/".into(),
                         date: it["datetime"].as_str().unwrap_or("").to_string(),
                         links: vec![link],
+                        size: String::new(),
                     });
                 }
             }

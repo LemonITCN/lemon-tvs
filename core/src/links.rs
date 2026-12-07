@@ -227,6 +227,8 @@ pub fn extract_links(text: &str, hrefs: &[String]) -> Vec<ParsedLink> {
 
 static TITLE_SKIP: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^https?:|^magnet:|^ed2k:|^(链接|連結|提取码|描述|简介)[:：]").unwrap());
+/// 只有 #标签 的行（如「#动漫」）不当标题
+static TITLE_TAGS_ONLY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:#[^\s#]+\s*)+$").unwrap());
 static TITLE_EMOJI: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("^[\\s📚🎬📺💻🎞\u{FE0F}📁📂🔗🧲]+").unwrap());
 static TITLE_LABEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:【?标题】?|名称|资源名称)\s*[:：]\s*").unwrap());
@@ -236,7 +238,7 @@ pub fn clean_title(text: &str) -> String {
         .split('\n')
         .map(str::trim)
         .filter(|x| !x.is_empty())
-        .find(|x| !TITLE_SKIP.is_match(x))
+        .find(|x| !TITLE_SKIP.is_match(x) && !TITLE_TAGS_ONLY.is_match(x))
         .unwrap_or("网盘资源");
     let t = TITLE_EMOJI.replace(line, "");
     let t = TITLE_LABEL.replace(&t, "");

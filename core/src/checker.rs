@@ -533,6 +533,14 @@ fn guangya(sid: &str, pw: &str) -> (&'static str, String) {
 
 pub fn check(core: &crate::Core, id: &str) -> Result<String, String> {
     let r = core.db.resource(id).ok_or("资源不存在")?;
+    if r.provider == "magnet" {
+        let (st, sw) = magnet_status(&[(r.share_id.as_str(), r.url.as_str())]).pop().unwrap_or((UNKNOWN, None));
+        match sw {
+            Some(sw) => core.db.set_swarm(id, st, sw.seeders, sw.leechers),
+            None => core.db.set_health(id, st),
+        }
+        return Ok(st.to_string());
+    }
     let status = gated(&r.provider, || probe_retry(&r));
     core.db.set_health(id, status);
     Ok(status.to_string())
@@ -547,7 +555,45 @@ fn probe_retry(r: &Resource) -> &'static str {
     st
 }
 
+/// 下载类（磁力 / ED2K）：放在「下载」分区，判活规则不同
+pub fn is_download(provider: &str) -> bool {
+    matches!(provider, "magnet" | "ed2k")
+}
+
+/// 一批磁力的状态与做种人数（与输入同序）；没有 Tracker 回答的是 (UNKNOWN, None)
+/// 参数是 (share_id, 磁力链接)；会连同链接里自带的 Tracker 一起查
+pub fn magnet_status(items: &[(&str, &str)]) -> Vec<(&'static str, Option<crate::swarm::Swarm>)> {
+    let hashes: Vec<Option<[u8; 20]>> = items.iter().map(|(s, _)| crate::swarm::info_hash(s)).collect();
+    let mut req: HashMap<[u8; 20], Vec<String>> = HashMap::new();
+    for (h, (_, url)) in hashes.iter().zip(items) {
+        if let Some(h) = h {
+            let e = req.entry(*h).or_default();
+            for t in crate::swarm::magnet_trackers(url) {
+                if !e.contains(&t) {
+                    e.push(t);
+                }
+            }
+        }
+    }
+    let got = crate::swarm::scrape_with(req.into_iter().collect());
+    hashes
+        .iter()
+        .map(|h| match h.and_then(|h| got.get(&h).copied()) {
+            Some(sw) if sw.seeders > 0 => (VALID, Some(sw)),
+            Some(sw) => (INVALID, Some(sw)),
+            None => (UNKNOWN, None),
+        })
+        .collect()
+}
+
 fn stale(r: &Resource) -> bool {
+    if r.provider == "magnet" {
+        // 做种人数会变：查过 2 小时后重查（没查到的 20 分钟后重查）
+        let Some(at) = r.health_checked_at.as_deref() else { return true };
+        let Ok(t) = time::OffsetDateTime::parse(at, &time::format_description::well_known::Rfc3339) else { return true };
+        let age = time::OffsetDateTime::now_utc() - t;
+        return age > if r.health_status == UNKNOWN { time::Duration::minutes(20) } else { time::Duration::hours(2) };
+    }
     if !checkable(&r.provider) {
         return false;
     }
@@ -616,6 +662,10 @@ fn gated<T>(provider: &str, f: impl FnOnce() -> T) -> T {
 
 /// 能给用户的：`strict`（默认）只要确认有效的——检测失败的、以及没法检测的磁力 / ED2K 都不给；非严格时只剔除失效和锁住的
 pub fn usable(r: &Resource, strict: bool) -> bool {
+    // 下载类：只剔除确认无人做种的磁力；查不了的（ED2K、Tracker 不通）照样给
+    if is_download(&r.provider) {
+        return r.health_status != INVALID;
+    }
     match r.health_status.as_str() {
         VALID => true,
         INVALID | LOCKED => false,
@@ -628,7 +678,24 @@ pub fn usable(r: &Resource, strict: bool) -> bool {
 pub fn validate(core: &crate::Core, items: Vec<Resource>, strict: bool, deadline: Option<Instant>) -> (Vec<Resource>, Vec<Resource>) {
     let results: Mutex<Vec<Option<&'static str>>> = Mutex::new(vec![None; items.len()]);
     let idx: Vec<usize> = (0..items.len()).filter(|&i| stale(&items[i])).collect();
-    net::map_concurrent(&idx, 16, |&i| {
+    // 磁力一次批量查 Tracker
+    let mag: Vec<usize> = idx.iter().copied().filter(|&i| items[i].provider == "magnet").collect();
+    let mut swarms: HashMap<usize, crate::swarm::Swarm> = HashMap::new();
+    if !mag.is_empty() && deadline.is_none_or(|d| Instant::now() < d) {
+        let ids: Vec<(&str, &str)> = mag.iter().map(|&i| (items[i].share_id.as_str(), items[i].url.as_str())).collect();
+        for (&i, (st, sw)) in mag.iter().zip(magnet_status(&ids)) {
+            match sw {
+                Some(sw) => {
+                    core.db.set_swarm(&items[i].id, st, sw.seeders, sw.leechers);
+                    swarms.insert(i, sw);
+                }
+                None => core.db.set_health(&items[i].id, st),
+            }
+            results.lock().unwrap()[i] = Some(st);
+        }
+    }
+    let idx_rest: Vec<usize> = idx.iter().copied().filter(|&i| items[i].provider != "magnet").collect();
+    net::map_concurrent(&idx_rest, 16, |&i| {
         if deadline.is_some_and(|d| Instant::now() >= d) {
             return;
         }
@@ -644,6 +711,10 @@ pub fn validate(core: &crate::Core, items: Vec<Resource>, strict: bool, deadline
             Some(st) => {
                 r.health_status = st.to_string();
                 r.health_checked_at = Some(now.clone());
+                if let Some(sw) = swarms.get(&i) {
+                    r.seeders = Some(sw.seeders);
+                    r.leechers = Some(sw.leechers);
+                }
             }
             None if idx.binary_search(&i).is_ok() => {
                 pending.push(r);
@@ -684,11 +755,17 @@ mod tests {
             updated_at: String::new(),
             health_status: UNKNOWN.into(),
             health_checked_at: None,
+            size: String::new(),
+            seeders: None,
+            leechers: None,
         };
         assert!(!usable(&r, true));
         assert!(usable(&r, false));
         r.provider = "magnet".into();
+        assert!(usable(&r, true));
+        r.health_status = INVALID.into();
         assert!(!usable(&r, true));
+        r.provider = "quark".into();
         r.health_status = LOCKED.into();
         assert!(!usable(&r, false));
     }

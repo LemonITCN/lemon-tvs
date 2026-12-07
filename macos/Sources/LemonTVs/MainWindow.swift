@@ -226,7 +226,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
         detail.onCopied = { [weak self] in self?.showToast("已复制") }
         detail.checkOnOpen = { [weak self] in self?.checkOnOpen ?? false }
         detail.activeDrives = { [weak self] in self?.activeDrives ?? [:] }
-        detail.onHealthChanged = { [weak self] id, st in self?.healthChanged(id, st) }
+        detail.onHealthChanged = { [weak self] r in self?.resourceChanged(r) }
 
         // 提示条（全部频道失败）
         let bannerText = label("连不上 Telegram，检查网络或在设置里配置代理", size: 13, weight: .medium, color: Theme.text)
@@ -500,7 +500,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
             let rect = table.rect(ofRow: table.selectedRow)
             offset = rect.minY - scroll.contentView.bounds.minY
         }
-        shown = filter.map { f in all.filter { $0.provider == f } } ?? all
+        if filter == MainWindowController.downloadKey {
+            // 下载分区：做种多的在前
+            shown = all.filter { $0.isDownload }.sorted {
+                let a = $0.seeders ?? -1, b = $1.seeders ?? -1
+                return a != b ? a > b : $0.updatedAt > $1.updatedAt
+            }
+        } else {
+            shown = filter.map { f in all.filter { $0.provider == f } } ?? all
+        }
         table.reloadData()
         if keepSelection, let id = selectedId, let idx = shown.firstIndex(where: { $0.id == id }) {
             suppressSelectionChange = true
@@ -527,7 +535,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
         }
         filterHeight.constant = 44
         var counts: [String: Int] = [:]
-        for r in all { counts[r.provider, default: 0] += 1 }
+        var downloads = 0
+        for r in all {
+            if r.isDownload { downloads += 1 } else { counts[r.provider, default: 0] += 1 }
+        }
         let allChip = ChipButton(key: "", text: "全部 \(all.count)", dot: nil)
         allChip.selected = filter == nil
         allChip.target = self
@@ -546,6 +557,28 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
             chip.action = #selector(chipClicked(_:))
             filterStack.addArrangedSubview(chip)
         }
+        if downloads > 0 {
+            let chip = ChipButton(key: MainWindowController.downloadKey, text: "下载 \(downloads)", dot: Kernel.shared.provider("magnet").color)
+            chip.selected = filter == MainWindowController.downloadKey
+            chip.toolTip = "磁力 / ED2K 下载地址，用迅雷、qBittorrent 等下载工具打开"
+            chip.target = self
+            chip.action = #selector(chipClicked(_:))
+            filterStack.addArrangedSubview(chip)
+        }
+    }
+
+    /// 自测用：切换分区（nil 为全部）
+    func testSetFilter(_ key: String?) {
+        filter = key
+        applyFilter(keepSelection: false)
+        updateStatus()
+    }
+
+    /// 「下载」分区的筛选键（不是网盘 id）
+    static let downloadKey = "@download"
+
+    private func filterName(_ f: String) -> String {
+        f == MainWindowController.downloadKey ? "下载" : Kernel.shared.provider(f).name
     }
 
     @objc private func chipClicked(_ sender: ChipButton) {
@@ -599,7 +632,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
         }
         var parts: [String] = []
         if let f = filter {
-            parts.append("共 \(all.count) 条（\(Kernel.shared.provider(f).name) \(shown.count) 条）")
+            parts.append("共 \(all.count) 条（\(filterName(f)) \(shown.count) 条）")
         } else {
             parts.append("共 \(all.count) 条")
         }
@@ -828,9 +861,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
         toastTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in self?.toast.isHidden = true }
     }
 
-    private func healthChanged(_ id: String, _ st: String) {
-        guard var r = store[id] else { return }
-        r.health = st
+    private func resourceChanged(_ nr: Resource) {
+        guard var r = store[nr.id] else { return }
+        r.health = nr.health
+        r.seeders = nr.seeders
+        r.leechers = nr.leechers
+        let id = r.id
         store[id] = r
         if let i = all.firstIndex(where: { $0.id == id }) { all[i] = r }
         if let i = shown.firstIndex(where: { $0.id == id }) {
@@ -852,7 +888,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
         }
         item("复制链接", "doc.on.doc") { [weak self] in self?.copy(row: row) }
         item("在浏览器打开", "safari") { openURL(r.url) }
-        item("检测有效性", "checkmark.shield") { [weak self] in self?.checkResource(r.id) }
+        if r.provider != "ed2k" {
+            item(r.provider == "magnet" ? "查询做种人数" : "检测有效性", "checkmark.shield") { [weak self] in self?.checkResource(r.id) }
+        }
         if !r.sourceURL.isEmpty && r.source != "local" {
             item("打开来源消息", "paperplane") { openURL(r.sourceURL) }
         }
@@ -864,10 +902,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSTableV
             guard let self else { return }
             switch res {
             case .success(let v):
-                let st = (v as? JSON)?["health_status"] as? String ?? "UNKNOWN"
-                self.healthChanged(id, st)
+                let d = v as? JSON ?? [:]
+                let st = d["health_status"] as? String ?? "UNKNOWN"
+                guard var r = self.store[id] else { return }
+                r.health = st
+                if let s = d["seeders"] as? NSNumber { r.seeders = s.intValue }
+                if let l = d["leechers"] as? NSNumber { r.leechers = l.intValue }
+                self.resourceChanged(r)
                 if let i = self.shown.firstIndex(where: { $0.id == id }) { self.detail.update(self.shown[i]) }
-                self.showToast(st == "VALID" ? "链接有效" : st == "INVALID" ? "链接已失效" : "无法判断")
+                if r.provider == "magnet" {
+                    self.showToast(st == "UNKNOWN" ? "查不到做种人数" : r.swarmText ?? "")
+                } else {
+                    self.showToast(st == "VALID" ? "链接有效" : st == "INVALID" ? "链接已失效" : "无法判断")
+                }
             case .failure(let e):
                 self.showToast(e.message)
             }

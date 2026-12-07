@@ -144,16 +144,59 @@ pub fn label(text: &str, classes: &[&str]) -> gtk::Label {
     l
 }
 
-/// 状态标签：有效=绿、失效=红、未检测返回 None
-pub fn health_tag(status: &str) -> Option<gtk::Label> {
-    let (text, class) = match status {
-        "VALID" => ("有效", "tag-valid"),
-        "INVALID" => ("失效", "tag-invalid"),
-        _ => return None,
+/// 「下载」分区的筛选键（不是网盘 id）
+pub const DOWNLOAD_KEY: &str = "@download";
+
+/// 磁力 / ED2K：放在「下载」分区
+pub fn is_download_provider(provider: &str) -> bool {
+    matches!(provider, "magnet" | "ed2k")
+}
+
+pub fn is_download(r: &Value) -> bool {
+    is_download_provider(r.s("provider"))
+}
+
+/// 磁力做种人数（没查到为 None）
+pub fn seeders(r: &Value) -> Option<i64> {
+    r["seeders"].as_i64()
+}
+
+/// 状态标签文字用：磁力显示做种人数
+pub fn swarm_text(r: &Value) -> Option<String> {
+    if r.s("provider") != "magnet" {
+        return None;
+    }
+    if r.s("health_status") == "INVALID" {
+        return Some("无人做种".into());
+    }
+    seeders(r).map(|s| format!("做种 {s}"))
+}
+
+/// 状态标签的文字与颜色类：有效=绿、失效=红，磁力换成做种人数；不显示返回 None
+pub fn health_tag_info(r: &Value) -> Option<(String, &'static str)> {
+    let class = match r.s("health_status") {
+        "VALID" => "tag-valid",
+        "INVALID" => "tag-invalid",
+        _ => "",
     };
-    let l = gtk::Label::new(Some(text));
+    if let Some(t) = swarm_text(r) {
+        return Some((t, class));
+    }
+    match class {
+        "tag-valid" => Some(("有效".into(), class)),
+        "tag-invalid" => Some(("失效".into(), class)),
+        _ => None,
+    }
+}
+
+/// 状态标签控件；不显示返回 None
+pub fn health_tag(r: &Value) -> Option<gtk::Label> {
+    let (text, class) = health_tag_info(r)?;
+    let l = gtk::Label::new(Some(&text));
     l.add_css_class("tag");
-    l.add_css_class(class);
+    if !class.is_empty() {
+        l.add_css_class(class);
+    }
     l.set_valign(gtk::Align::Center);
     Some(l)
 }

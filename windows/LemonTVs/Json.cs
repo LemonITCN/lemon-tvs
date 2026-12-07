@@ -37,6 +37,8 @@ internal sealed class JObj : IEnumerable<KeyValuePair<string, object?>>
     public string? StrOrNull(string k) => this[k] as string;
 
     public long Long(string k, long def = 0) => this[k] is double d ? (long)Math.Round(d) : def;
+    /// <summary>整数；null 或缺失时为 null</summary>
+    public int? IntOrNull(string k) => this[k] is double d ? (int?)(int)Math.Round(d) : null;
     public bool Bool(string k, bool def = false) => this[k] is bool b ? b : def;
     public JObj? Obj(string k) => this[k] as JObj;
     public JArr Arr(string k) => this[k] as JArr ?? new JArr();

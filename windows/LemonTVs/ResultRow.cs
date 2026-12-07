@@ -6,7 +6,7 @@ namespace LemonTVs;
 
 /// <summary>
 /// 结果列表的一行（约 64 高），自绘以省内存：
-/// 第一行标题（加粗、单行省略号、关键词高亮）；第二行 网盘圆点+名称 · 来源 · 更新日期 · 状态标签。
+/// 第一行标题（加粗、单行省略号、关键词高亮）；第二行 网盘圆点+名称 · 来源 · 更新日期 · 大小 · 状态标签。
 /// DataContext 是 Res；行容器回收复用时只换 DataContext。
 /// </summary>
 internal sealed class ResultRow : FrameworkElement
@@ -74,8 +74,10 @@ internal sealed class ResultRow : FrameworkElement
         var meta = p.Name + "  ·  " + r.SourceLabel;
         var date = Fmt.Date(r.UpdatedAt);
         if (date.Length > 0) meta += "  ·  " + date;
-        string? tag = r.HealthStatus switch { "VALID" => "有效", "INVALID" => "失效", _ => null };
-        var tagColor = r.HealthStatus == "VALID" ? Theme.Accent : Theme.Danger;
+        if (r.Size.Length > 0) meta += "  ·  " + r.Size;
+        // 磁力显示做种人数（「做种 N」按有效色，「无人做种」按失效色）
+        string? tag = r.SwarmText ?? r.HealthStatus switch { "VALID" => "有效", "INVALID" => "失效", _ => null };
+        var tagColor = r.HealthStatus == "INVALID" ? Theme.Danger : Theme.Accent;
         FormattedText? tagText = tag == null ? null : new FormattedText(tag, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, MetaFace, 11.5, Theme.Brush(tagColor), dpi);
         var tagW = tagText == null ? 0 : tagText.Width + 10 + 10;
         var mt = new FormattedText(meta, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, MetaFace, 12, Theme.Brush(Theme.Text2), dpi)

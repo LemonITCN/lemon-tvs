@@ -45,9 +45,20 @@ const char *ltv_version(void);
   "discovered_at": "2026-12-05T06:00:00.000Z",
   "updated_at": "2026-12-05T06:00:00.000Z",
   "health_status": "VALID",             // VALID 可用 / INVALID 失效 / LOCKED 需要或提取码不对 / UNKNOWN 未检测或检测不了
-  "health_checked_at": null
+                                        // 磁力：VALID 有人做种 / INVALID 无人做种 / UNKNOWN Tracker 都没回答
+  "health_checked_at": null,
+  "size": "1.75 GB",                    // 资源大小（种子站给的），网盘一般为空
+  "seeders": 31, "leechers": 88         // 磁力的做种 / 下载中人数（向公共 Tracker 查的），没查过为 null
 }
 ```
+
+**下载类资源**：provider 为 `magnet`、`ed2k` 的是「下载」分区（app.info 的 providers 里 `kind` 为 `download`，网盘为 `pan`），界面上合成一个「下载」分区，按做种人数排序。
+来源：频道和网站里出现的磁力 / ED2K，以及种子站 BT4G、BTDigg、Bitsearch、TorrentKitty、磁力猫（`core/src/sites/dl/`、`sites/b4/clmao.rs`）。
+判活：几个公共 UDP Tracker 加上磁力链接里自带的 UDP Tracker 并发 scrape（`core/src/swarm.rs`），同一 hash 取最大值；查过 2 小时后重查。
+ED2K 无法检测，照常给出。
+
+**搜索匹配**：关键词里的每个词都要出现在资源标题里，或说明里的 #标签里；只在简介正文里提到的不算。
+一条频道消息里列了多部作品（「片名 链接」逐行，或「片名」一行下面跟「夸克：链接」「百度：链接」）时，按作品拆成多条，各自的标题和说明只含自己那段。
 
 **Delivery**（获取链接 / 转存）
 
@@ -71,7 +82,7 @@ const char *ltv_version(void);
 | `search.cancel` | `{search_id}` | `{ok}`（取消后不再有该搜索的事件） |
 | `search` | `{query, providers?, limit?}` | 阻塞式：`{query,total,items:[Resource],sources:[{source,count,error}]}` |
 | `resource.get` | `{id}` | Resource |
-| `resource.check` | `{id}` | `{id, health_status}` |
+| `resource.check` | `{id}` | `{id, health_status, seeders, leechers}`（seeders / leechers 只有磁力有） |
 | `link.get` | `{id, wait?, timeout?}` | Delivery。该网盘配置并启用了自己的账号时开始转存（`RUNNING`），完成后发 `delivery.update` 事件；否则立即 `READY` 并给原始链接 |
 | `delivery.get` | `{id}` | Delivery |
 | `delivery.list` | `{limit?}` | `[Delivery]` |
@@ -83,7 +94,7 @@ const char *ltv_version(void);
 | `channels.set_enabled` | `{id, enabled}` | 频道列表 |
 | `channels.test` | `{id}` | `{ok:true,resources}` 或 `{ok:false,error}` |
 | `channels.reset` | – | 恢复默认频道后的列表 |
-| `settings.get` | – | `{proxy_mode, proxy_url, result_limit, check_on_open, filter_invalid, strict_filter, update_auto_check, system_proxy, effective_proxy}`。`update_auto_check`（默认开）：启动后与之后每天自动检查一次更新；`filter_invalid`（默认开）：搜索时先检测链接；`strict_filter`（默认开）：只返回检测确认有效的（失效、锁住、检测不了的磁力 / ED2K 都不返回） |
+| `settings.get` | – | `{proxy_mode, proxy_url, result_limit, check_on_open, filter_invalid, strict_filter, update_auto_check, system_proxy, effective_proxy}`。`update_auto_check`（默认开）：启动后与之后每天自动检查一次更新；`filter_invalid`（默认开）：搜索时先检测链接；`strict_filter`（默认开）：网盘只返回检测确认有效的（失效、锁住、检测不了的都不返回）；磁力 / ED2K 不受它影响，只去掉无人做种的磁力 |
 | `settings.set` | 上面任意可写字段 | 新设置。`proxy_mode`：`system` 跟随系统 / `none` 不用代理 / `custom` 用 `proxy_url` |
 | `drives.list` | – | `[{provider,name,enabled,configured,active,folder,folder_hint,fields:[{key,set}]}]`（凭据本身永不返回） |
 | `drives.set` | `{provider, enabled?, folder?, cookie?, client_id?, device_id?, refresh_token?}` | drives.list。字段不传 = 不改；传空字符串 = 清除 |

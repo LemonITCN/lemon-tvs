@@ -43,12 +43,12 @@ const TOOLS: &[Tool] = &[
         name: "search_resources",
         method: "search",
         title: "搜索网盘资源",
-        description: "按关键词搜索公开分享的网盘资源（本地索引 + 已启用的 Telegram 公开频道）。默认先检测链接有效性，已失效的不返回。返回每条资源的 id、标题、说明、网盘、原始分享链接与提取码、来源与更新时间、有效性状态。多个词用空格分隔，每个词都要命中。",
+        description: "按关键词搜索公开分享的网盘资源和磁力 / ED2K 下载地址（本地索引 + 已启用的 Telegram 公开频道 + 影视 / 盘搜 / 种子网站）。默认先检测有效性：网盘只给确认有效的；磁力向公共 Tracker 查做种人数，无人做种的不返回。返回每条资源的 id、标题、说明、网盘、原始链接与提取码、来源与更新时间、有效性状态，磁力另有 size（大小）、seeders / leechers（做种 / 下载中人数）。关键词要出现在标题或 #标签里（只在简介里提到的不算）；多个词用空格分隔，每个词都要命中。只要下载地址时 providers 传 [\"magnet\", \"ed2k\"]。",
         schema: || {
             obj(
                 json!({
                     "query": {"type": "string", "description": "关键词，例如 \"凡人修仙传 4K\""},
-                    "providers": {"type": "array", "items": {"type": "string", "enum": provider_ids()}, "description": "只要这些网盘，留空为全部"},
+                    "providers": {"type": "array", "items": {"type": "string", "enum": provider_ids()}, "description": "只要这些网盘，留空为全部；magnet、ed2k 是下载类"},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 2000, "description": "最多返回条数，默认用设置里的结果上限"}
                 }),
                 &["query"],
@@ -76,7 +76,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool { name: "get_delivery", method: "delivery.get", title: "转存进度", description: "按转存记录 id 查询转存进度与结果。", schema: || obj(json!({"id": {"type": "string"}}), &["id"]), read_only: true },
     Tool { name: "list_deliveries", method: "delivery.list", title: "转存记录", description: "最近的转存记录（新的在前）。", schema: || obj(json!({"limit": {"type": "integer", "minimum": 1, "maximum": 500}}), &[]), read_only: true },
-    Tool { name: "check_link", method: "resource.check", title: "检测链接有效性", description: "检测资源的分享链接是否还有效，返回 VALID（可用）/ INVALID（失效）/ LOCKED（需要提取码或提取码不对）/ UNKNOWN（网络失败、限流或磁力等无法检测）。", schema: id_only, read_only: false },
+    Tool { name: "check_link", method: "resource.check", title: "检测链接有效性", description: "检测资源的分享链接是否还有效，返回 VALID（可用）/ INVALID（失效）/ LOCKED（需要提取码或提取码不对）/ UNKNOWN（网络失败、限流或 ED2K 等无法检测）。磁力是查公共 Tracker 的做种人数：有人做种为 VALID、无人做种为 INVALID，并返回 seeders / leechers。", schema: id_only, read_only: false },
     Tool { name: "parse_share_links", method: "link.parse", title: "解析分享链接", description: "从任意文字中识别网盘分享链接（夸克、百度、迅雷、阿里、UC、天翼、移动、115、123、PikPak、光鸭、磁力、ED2K），取出规范化地址与附近的提取码。", schema: || obj(json!({"text": {"type": "string"}}), &["text"]), read_only: true },
     Tool { name: "list_channels", method: "channels.list", title: "频道列表", description: "列出搜索用的 Telegram 公开频道（是否启用、上次同步、上次错误、已索引资源数）。", schema: empty, read_only: true },
     Tool { name: "add_channel", method: "channels.add", title: "添加频道", description: "添加一个 Telegram 公开频道作为搜索来源（已存在则重新启用）。", schema: || obj(json!({"id": {"type": "string", "description": "频道用户名或 t.me 链接"}, "name": {"type": "string", "description": "显示名，可省略"}}), &["id"]), read_only: false },
@@ -100,7 +100,7 @@ const TOOLS: &[Tool] = &[
                     "result_limit": {"type": "integer", "minimum": 20, "maximum": 2000},
                     "check_on_open": {"type": "boolean", "description": "界面打开资源时自动检测有效性"},
                     "filter_invalid": {"type": "boolean", "description": "搜索时先检测链接、不返回已失效的（默认开）"},
-                    "strict_filter": {"type": "boolean", "description": "严格过滤：只返回检测确认有效的链接（检测失败的、磁力 / ED2K 等无法检测的都不返回，默认开）"}
+                    "strict_filter": {"type": "boolean", "description": "严格过滤：网盘只返回检测确认有效的链接（检测失败的不返回，默认开）。磁力 / ED2K 不受影响：只去掉无人做种的磁力"}
                 }),
                 &[],
             )
@@ -189,7 +189,7 @@ pub fn handle(core: &'static Core, msg: &Value) -> Option<Value> {
                 "protocolVersion": v,
                 "capabilities": {"tools": {"listChanged": false}},
                 "serverInfo": {"name": "lemon-tvs", "title": "柠檬影视库", "version": crate::VERSION},
-                "instructions": "柠檬影视库：搜索 Telegram 公开频道里分享的网盘资源。一般流程：search_resources 找到资源 → get_link 取可用链接（配置了自己网盘时会自动转存再分享）→ 需要时 check_link 检测有效性。连不上 Telegram 时用 update_settings 设置代理。"
+                "instructions": "柠檬影视库：搜索公开分享的网盘资源和磁力 / ED2K 下载地址。一般流程：search_resources 找到资源 → get_link 取可用链接（配置了自己网盘时会自动转存再分享）→ 需要时 check_link 检测有效性。连不上 Telegram 时用 update_settings 设置代理。"
             }))
         }
         "ping" => Ok(json!({})),

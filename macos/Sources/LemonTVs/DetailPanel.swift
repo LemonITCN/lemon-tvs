@@ -4,7 +4,7 @@ import AppKit
 final class DetailPanel: NSView {
     var onClose: (() -> Void)?
     /// 资源状态变化（检测结果）通知主窗口刷新列表
-    var onHealthChanged: ((String, String) -> Void)?
+    var onHealthChanged: ((Resource) -> Void)?
     /// 复制后在状态栏提示
     var onCopied: (() -> Void)?
     /// 设置里的「打开资源时自动检测」
@@ -34,6 +34,7 @@ final class DetailPanel: NSView {
     // 3 链接卡片
     private let card = BoxView(fill: Theme.card, stroke: Theme.separator, radius: 12)
     private let urlField = label(lines: 0, selectable: true)
+    private let urlTitle = label("", size: 12, weight: .semibold, color: Theme.secondary)
     private let pwdRow = NSStackView()
     private let pwdField = label(size: 13, weight: .semibold, selectable: true)
     private let pwdCopy = FlatButton("复制", style: .link, symbol: "doc.on.doc")
@@ -130,7 +131,7 @@ final class DetailPanel: NSView {
         urlField.textColor = Theme.text
         urlField.lineBreakMode = .byCharWrapping
         urlField.preferredMaxLayoutWidth = 286
-        let urlTitle = sectionTitle("分享地址")
+        urlTitle.stringValue = "分享地址"
         pwdRow.orientation = .horizontal
         pwdRow.spacing = 8
         pwdRow.alignment = .centerY
@@ -206,8 +207,15 @@ final class DetailPanel: NSView {
         titleField.attributedStringValue = highlight(r.title, keywords: keywords, font: Theme.font(16, .semibold), color: Theme.text, truncate: false)
         let p = Kernel.shared.provider(r.provider)
         dot.color = p.color
-        providerLabel.stringValue = p.fullName
-        statusTag.set(r.health)
+        providerLabel.stringValue = r.size.isEmpty ? p.fullName : "\(p.fullName) · \(r.size)"
+        statusTag.set(r.health, swarm: r.swarmText)
+        // 下载类：地址叫「下载地址」，打开交给系统里的下载工具（迅雷、qBittorrent 等）
+        urlTitle.stringValue = r.isDownload ? "下载地址" : "分享地址"
+        copyButton.toolTip = r.isDownload ? "复制下载地址" : "复制分享地址"
+        openButton.title = r.isDownload ? "用下载工具打开" : "打开"
+        openButton.toolTip = r.isDownload ? "交给系统默认的下载工具（迅雷、qBittorrent 等）" : "在浏览器中打开"
+        checkButton.isHidden = r.provider == "ed2k"
+        checkButton.toolTip = r.provider == "magnet" ? "向公共 Tracker 查询做种人数" : "检测分享链接是否还有效"
         urlField.stringValue = r.url
         pwdRow.isHidden = r.password.isEmpty
         pwdField.stringValue = r.password
@@ -237,7 +245,7 @@ final class DetailPanel: NSView {
     func update(_ r: Resource) {
         guard resource?.id == r.id else { return }
         resource = r
-        statusTag.set(r.health)
+        statusTag.set(r.health, swarm: r.swarmText)
     }
 
     private func loadQR(_ r: Resource) {
@@ -261,7 +269,7 @@ final class DetailPanel: NSView {
 
     private func setChecking(_ on: Bool) {
         if on { checkSpin.startAnimation(nil) } else { checkSpin.stopAnimation(nil) }
-        checkButton.isHidden = on
+        checkButton.isHidden = on || resource?.provider == "ed2k"
     }
 
     @objc private func check() {
@@ -272,13 +280,17 @@ final class DetailPanel: NSView {
             if self.resource?.id == r.id { self.setChecking(false) }
             switch res {
             case .success(let v):
-                let st = (v as? JSON)?["health_status"] as? String ?? "UNKNOWN"
+                let d = v as? JSON ?? [:]
+                var nr = r
+                nr.health = d["health_status"] as? String ?? "UNKNOWN"
+                if let s = d["seeders"] as? NSNumber { nr.seeders = s.intValue }
+                if let l = d["leechers"] as? NSNumber { nr.leechers = l.intValue }
                 if self.resource?.id == r.id {
-                    self.resource?.health = st
-                    self.statusTag.set(st)
-                    if st == "UNKNOWN" { self.checkButton.flash("无法判断") }
+                    self.resource = nr
+                    self.statusTag.set(nr.health, swarm: nr.swarmText)
+                    if nr.health == "UNKNOWN" { self.checkButton.flash("无法判断") }
                 }
-                self.onHealthChanged?(r.id, st)
+                self.onHealthChanged?(nr)
             case .failure(let e):
                 if self.resource?.id == r.id { self.checkButton.toolTip = e.message; self.checkButton.flash("检测失败") }
             }

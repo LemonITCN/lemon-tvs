@@ -7,6 +7,26 @@ internal sealed class Res
 {
     public string Id = "", Title = "", Note = "", Url = "", Password = "", Provider = "", ShareId = "", Source = "", SourceUrl = "";
     public string UpdatedAt = "", HealthStatus = "UNKNOWN";
+    /// <summary>资源大小（种子站给的，如「1.75 GB」），可能为空</summary>
+    public string Size = "";
+    /// <summary>磁力做种 / 下载中人数（null 表示没查到）</summary>
+    public int? Seeders, Leechers;
+
+    /// <summary>「下载」分区的资源（磁力 / ED2K），不是网盘</summary>
+    public static bool IsDownloadProvider(string provider) => provider is "magnet" or "ed2k";
+
+    public bool IsDownload => IsDownloadProvider(Provider);
+
+    /// <summary>状态标签文字：磁力显示做种人数；其他资源为 null（按有效 / 失效显示）</summary>
+    public string? SwarmText
+    {
+        get
+        {
+            if (Provider != "magnet") return null;
+            if (HealthStatus == "INVALID") return "无人做种";
+            return Seeders is { } s ? "做种 " + s : null;
+        }
+    }
 
     public static Res? From(JObj? o)
     {
@@ -26,6 +46,9 @@ internal sealed class Res
             SourceUrl = o.Str("source_url"),
             UpdatedAt = o.Str("updated_at"),
             HealthStatus = o.Str("health_status", "UNKNOWN"),
+            Size = o.Str("size"),
+            Seeders = o.IntOrNull("seeders"),
+            Leechers = o.IntOrNull("leechers"),
         };
     }
 
@@ -41,6 +64,9 @@ internal sealed class Res
         Source = o.Source;
         SourceUrl = o.SourceUrl;
         UpdatedAt = o.UpdatedAt;
+        if (o.Size.Length > 0) Size = o.Size;
+        if (o.Seeders != null) Seeders = o.Seeders;
+        if (o.Leechers != null) Leechers = o.Leechers;
         // 已检测过的状态不被「未检测」覆盖
         if (o.HealthStatus != "UNKNOWN" || HealthStatus.Length == 0) HealthStatus = o.HealthStatus;
     }

@@ -158,6 +158,15 @@ struct Resource {
     var sourceURL: String
     var updatedAt: String
     var health: String
+    /// 资源大小（种子站给的）
+    var size: String = ""
+    /// 磁力做种 / 下载中人数（nil 表示没查到）
+    var seeders: Int?
+    var leechers: Int?
+
+    /// 磁力 / ED2K：放在「下载」分区
+    var isDownload: Bool { Resource.downloadProviders.contains(provider) }
+    static let downloadProviders: Set<String> = ["magnet", "ed2k"]
 
     init?(_ d: JSON) {
         guard let id = d["id"] as? String else { return nil }
@@ -171,6 +180,9 @@ struct Resource {
         sourceURL = d["source_url"] as? String ?? ""
         updatedAt = d["updated_at"] as? String ?? ""
         health = d["health_status"] as? String ?? "UNKNOWN"
+        size = d["size"] as? String ?? ""
+        seeders = (d["seeders"] as? NSNumber)?.intValue
+        leechers = (d["leechers"] as? NSNumber)?.intValue
     }
 
     init(id: String, title: String, note: String, url: String, password: String, provider: String, source: String, sourceURL: String, updatedAt: String, health: String) {
@@ -180,6 +192,14 @@ struct Resource {
 
     /// 复制用文本：只复制完整地址（支持的网盘内核已把提取码写进地址），粘到浏览器直接能打开
     var copyText: String { url }
+
+    /// 状态标签文字用：磁力显示做种人数
+    var swarmText: String? {
+        guard provider == "magnet" else { return nil }
+        if health == "INVALID" { return "无人做种" }
+        guard let s = seeders else { return nil }
+        return "做种 \(s)"
+    }
 
     var sourceLabel: String { Fmt.source(source) }
 }

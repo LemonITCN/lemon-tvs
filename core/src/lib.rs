@@ -8,6 +8,7 @@ pub mod links;
 pub mod mcp;
 pub mod net;
 pub mod sites;
+pub mod swarm;
 pub mod telegram;
 pub mod update;
 pub mod util;
@@ -220,7 +221,14 @@ impl Core {
         if !q.is_empty() {
             self.db.record_search(q);
         }
-        let local: Vec<Resource> = self.db.search_local(q, limit).into_iter().filter(|r| keep(r)).collect();
+        // 数据库按字面粗筛，再用和频道相同的规则核对（只在简介里提到的不算）
+        let mut local: Vec<Resource> = self
+            .db
+            .search_local(q, limit.saturating_mul(4))
+            .into_iter()
+            .filter(|r| keep(r) && (q.is_empty() || telegram::matches_query(&r.title, &r.note, q)))
+            .collect();
+        local.truncate(limit);
         let (ok, pending) = clean(local);
         on_batch("local", ok, None);
         later("local", pending);
@@ -305,8 +313,13 @@ impl Core {
         });
         let mut seen = std::collections::HashSet::new();
         let mut items: Vec<Resource> = all.into_inner().unwrap().into_iter().filter(|r| seen.insert(r.id.clone())).collect();
-        // 确认有效的在前，其次按更新时间
-        items.sort_by(|a, b| (b.health_status == "VALID").cmp(&(a.health_status == "VALID")).then(b.updated_at.cmp(&a.updated_at)));
+        // 确认有效的在前，其次做种人数（磁力），再按更新时间
+        items.sort_by(|a, b| {
+            (b.health_status == "VALID")
+                .cmp(&(a.health_status == "VALID"))
+                .then(b.seeders.unwrap_or(-1).cmp(&a.seeders.unwrap_or(-1)))
+                .then(b.updated_at.cmp(&a.updated_at))
+        });
         let total = items.len();
         items.truncate(limit.unwrap_or_else(|| self.result_limit()));
         json!({"query": q, "total": total, "items": items, "sources": sources.into_inner().unwrap()})
@@ -354,7 +367,7 @@ impl Core {
                 "name_en": "LemonTVs",
                 "version": VERSION,
                 "data_dir": self.data_dir.to_string_lossy(),
-                "providers": links::PROVIDERS.iter().map(|x| json!({"id": x.id, "name": x.name, "full_name": x.full_name, "color": x.color})).collect::<Vec<_>>(),
+                "providers": links::PROVIDERS.iter().map(|x| json!({"id": x.id, "name": x.name, "full_name": x.full_name, "color": x.color, "kind": if checker::is_download(x.id) { "download" } else { "pan" }})).collect::<Vec<_>>(),
                 "mcp_http": self.mcp_status(),
             })),
             "search" => {
@@ -375,7 +388,8 @@ impl Core {
             "resource.check" => {
                 let id = need_str(p, "id")?;
                 let st = checker::check(self, id)?;
-                Ok(json!({"id": id, "health_status": st}))
+                let r = self.db.resource(id);
+                Ok(json!({"id": id, "health_status": st, "seeders": r.as_ref().and_then(|r| r.seeders), "leechers": r.as_ref().and_then(|r| r.leechers)}))
             }
             "link.get" => {
                 let id = need_str(p, "id")?;

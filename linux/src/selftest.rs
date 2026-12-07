@@ -103,6 +103,26 @@ pub fn start(app: &gtk::Application, main: Rc<Main>, out: PathBuf) {
         settle(&win, 1500).await;
         rep.shot("main-detail", &main.win).await;
 
+        // 2b「下载」分区：磁力 / ED2K，做种多的在前
+        main.set_filter_key(Some(crate::util::DOWNLOAD_KEY));
+        settle(&win, 300).await;
+        let dl = main.shown_resources();
+        rep.shot("main-downloads", &main.win).await;
+        if !dl.is_empty() {
+            main.select_row(0);
+            settle(&win, 1500).await;
+            rep.shot("main-download-detail", &main.win).await;
+        }
+        let seeders = |r: &Value| crate::util::seeders(r).unwrap_or(-1);
+        let sorted = dl.windows(2).all(|w| seeders(&w[0]) >= seeders(&w[1]));
+        let downloads = json!({
+            "ok": !dl.is_empty() && dl.iter().all(crate::util::is_download) && sorted,
+            "count": dl.len(),
+            "top": dl.iter().take(5).map(|r| json!({"title": r["title"], "seeders": seeders(r), "size": r["size"]})).collect::<Vec<_>>(),
+        });
+        eprintln!("selftest: 下载分区 {} 条", dl.len());
+        main.set_filter_key(None);
+
         // 3. 设置各页
         settings::open(&main, Some("general"));
         let sw = main.settings_win.borrow().as_ref().map(|s| (s.win.clone(), s.stack.clone()));
@@ -124,6 +144,7 @@ pub fn start(app: &gtk::Application, main: Rc<Main>, out: PathBuf) {
             "gtk": format!("{}.{}.{}", gtk::major_version(), gtk::minor_version(), gtk::micro_version()),
             "query": q,
             "results": results,
+            "downloads": downloads,
             "elapsed_ms": started.elapsed().as_millis() as u64,
             "pages": pages,
         });

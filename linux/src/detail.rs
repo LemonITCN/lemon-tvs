@@ -74,12 +74,16 @@ pub fn show(m: &Rc<Main>, r: &Value) {
     // 2. 网盘全称 · 状态 · 检测
     let line = util::hbox(8);
     let pl = gtk::Label::new(None);
-    pl.set_markup(&util::provider_markup(r.s("provider"), true));
+    let mut pm = util::provider_markup(r.s("provider"), true);
+    if !r.s("size").is_empty() {
+        pm.push_str(&format!(" · {}", glib::markup_escape_text(r.s("size"))));
+    }
+    pl.set_markup(&pm);
     line.append(&pl);
     let hb = util::hbox(0);
     line.append(&hb);
     *m.detail.health_box.borrow_mut() = Some(hb.clone());
-    fill_health(&hb, r.s("health_status"));
+    fill_health(&hb, r);
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
     line.append(&spacer);
@@ -88,7 +92,10 @@ pub fn show(m: &Rc<Main>, r: &Value) {
     line.append(&sp);
     let check = gtk::Button::with_label("检测");
     check.add_css_class("flat");
-    check.set_tooltip_text(Some("检测分享链接是否还有效"));
+    let provider = r.s("provider");
+    check.set_tooltip_text(Some(if provider == "magnet" { "向公共 Tracker 查询做种人数" } else { "检测分享链接是否还有效" }));
+    // ED2K 没法检测
+    check.set_visible(provider != "ed2k");
     {
         let w = Rc::downgrade(m);
         let id = id.clone();
@@ -103,7 +110,7 @@ pub fn show(m: &Rc<Main>, r: &Value) {
     b.append(&line);
 
     // 3. 链接卡片
-    b.append(&link_card(m, r.s("url"), r.s("password")));
+    b.append(&link_card(m, r.s("url"), r.s("password"), util::is_download(r), true));
 
     // 4. 二维码
     let qr = qr_widget();
@@ -214,29 +221,33 @@ pub fn show(m: &Rc<Main>, r: &Value) {
 
     m.detail_scroller.vadjustment().set_value(0.0);
 
-    // 设置了打开即检测且未检测过
-    if m.settings_cache.borrow()["check_on_open"].as_bool().unwrap_or(true) && r.s("health_status") == "UNKNOWN" {
+    // 设置了打开即检测且未检测过（ED2K 不能检测）
+    if m.settings_cache.borrow()["check_on_open"].as_bool().unwrap_or(true) && r.s("health_status") == "UNKNOWN" && r.s("provider") != "ed2k" {
         m.check_resource(&id);
     }
 }
 
-fn fill_health(hb: &gtk::Box, status: &str) {
+fn fill_health(hb: &gtk::Box, r: &Value) {
     util::clear(hb);
-    if let Some(t) = util::health_tag(status) {
+    if let Some(t) = util::health_tag(r) {
         hb.append(&t);
     }
 }
 
-pub fn update_health(m: &Rc<Main>, status: &str) {
+/// 检测结果回来后刷新状态标签（磁力含做种人数）
+pub fn update_health(m: &Rc<Main>, r: &Value) {
     if let Some(hb) = m.detail.health_box.borrow().as_ref() {
-        fill_health(hb, status);
+        fill_health(hb, r);
     }
 }
 
-/// 分享地址 + 提取码 + 复制 / 打开
-fn link_card(m: &Rc<Main>, url: &str, password: &str) -> gtk::Box {
+/// 分享地址（下载类为下载地址）+ 提取码 + 复制 / 打开
+fn link_card(m: &Rc<Main>, url: &str, password: &str, download: bool, titled: bool) -> gtk::Box {
     let card = util::vbox(8);
     card.add_css_class("card");
+    if titled {
+        card.append(&util::label(if download { "下载地址" } else { "分享地址" }, &["section-title"]));
+    }
     let ul = util::label(url, &["mono"]);
     ul.set_wrap(true);
     ul.set_wrap_mode(gtk::pango::WrapMode::Char);
@@ -268,6 +279,7 @@ fn link_card(m: &Rc<Main>, url: &str, password: &str) -> gtk::Box {
     let copy = gtk::Button::with_label("复制链接");
     copy.add_css_class("primary");
     copy.set_hexpand(true);
+    copy.set_tooltip_text(Some(if download { "复制下载地址" } else { "复制分享地址" }));
     let text = util::link_text(url, password);
     {
         let w = Rc::downgrade(m);
@@ -279,7 +291,9 @@ fn link_card(m: &Rc<Main>, url: &str, password: &str) -> gtk::Box {
             }
         });
     }
-    let open = gtk::Button::with_label("打开");
+    let open = gtk::Button::with_label(if download { "用下载工具打开" } else { "打开" });
+    // magnet: / ed2k: 交给系统里登记的默认程序
+    open.set_tooltip_text(Some(if download { "交给系统默认的下载工具（迅雷、qBittorrent 等）" } else { "在浏览器中打开" }));
     {
         let w = Rc::downgrade(m);
         let u = url.to_string();
@@ -383,7 +397,7 @@ fn show_delivery(m: &Rc<Main>, d: &Value) {
         }
         "READY" => {
             m.detail.polling.set(false);
-            area.append(&link_card(m, d.s("url"), d.s("password")));
+            area.append(&link_card(m, d.s("url"), d.s("password"), false, false));
         }
         _ => {
             m.detail.polling.set(false);

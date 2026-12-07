@@ -111,27 +111,32 @@ internal sealed class DetailPanel : Border
         var p = Core.Provider(r.Provider);
         statusLine = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) };
         statusLine.Children.Add(Ui.Margin(Ui.Dot(p.Color, 8), 0, 0, 7, 0));
-        statusLine.Children.Add(Ui.Text(p.FullName, 13, Theme.K.Text2));
-        if (Ui.StatusTag(r.HealthStatus) is { } tag)
+        statusLine.Children.Add(Ui.Text(r.Size.Length > 0 ? p.FullName + " · " + r.Size : p.FullName, 13, Theme.K.Text2));
+        if (Ui.StatusTag(r.HealthStatus, r.SwarmText) is { } tag)
         {
             statusLine.Children.Add(Ui.Text("  ·  ", 13, Theme.K.Text2));
             statusLine.Children.Add(tag);
         }
-        statusLine.Children.Add(Ui.Text("  ·  ", 13, Theme.K.Text2));
-        checkButton = Ui.Link("检测", () => _ = Check(), 13);
-        checkButton.ToolTip = "检测分享是否仍然有效";
-        statusLine.Children.Add(checkButton);
-        checkSpinner = Ui.Spinner(12);
-        checkSpinner.Margin = new Thickness(6, 0, 0, 0);
-        statusLine.Children.Add(checkSpinner);
+        // ED2K 没法检测；磁力的检测是查做种人数
+        if (r.Provider != "ed2k")
+        {
+            statusLine.Children.Add(Ui.Text("  ·  ", 13, Theme.K.Text2));
+            checkButton = Ui.Link("检测", () => _ = Check(), 13);
+            checkButton.ToolTip = r.Provider == "magnet" ? "向公共 Tracker 查询做种人数" : "检测分享是否仍然有效";
+            statusLine.Children.Add(checkButton);
+            checkSpinner = Ui.Spinner(12);
+            checkSpinner.Margin = new Thickness(6, 0, 0, 0);
+            statusLine.Children.Add(checkSpinner);
+        }
         body.Children.Add(statusLine);
 
         // 3. 链接卡片
         var card = new StackPanel();
-        card.Children.Add(Ui.Text("分享地址", 12, Theme.K.Text2));
+        var urlTitle = r.IsDownload ? "下载地址" : "分享地址";
+        card.Children.Add(Ui.Text(urlTitle, 12, Theme.K.Text2));
         var url = Ui.ReadOnlyText(r.Url, wrap: true, mono: true, size: 12.5);
         url.Margin = new Thickness(0, 4, 0, 0);
-        Ui.AutomationName(url, "分享地址");
+        Ui.AutomationName(url, urlTitle);
         card.Children.Add(url);
         if (r.Password.Length > 0)
         {
@@ -151,10 +156,13 @@ internal sealed class DetailPanel : Border
         btns.ColumnDefinitions.Add(Ui.Col(-1));
         btns.ColumnDefinitions.Add(Ui.Col(10));
         btns.ColumnDefinitions.Add(Ui.Col(Ui.Auto));
-        var copy = Ui.Button("复制链接", () => owner.CopyLink(r), Icons.Copy, primary: true, tip: "复制分享地址");
+        var copy = Ui.Button("复制链接", () => owner.CopyLink(r), Icons.Copy, primary: true, tip: "复制" + urlTitle);
         copy.Height = 34;
         btns.Children.Add(Ui.At(copy, 0, 0));
-        var open = Ui.Button("打开", () => Ui.OpenUrl(r.Url), Icons.OpenInBrowser, tip: "在浏览器打开");
+        // 下载类交给系统里注册了 magnet: / ed2k: 的下载工具
+        var open = r.IsDownload
+            ? Ui.Button("用下载工具打开", () => Ui.OpenUrl(r.Url), Icons.Download, tip: "交给系统默认的下载工具（迅雷、qBittorrent 等）")
+            : Ui.Button("打开", () => Ui.OpenUrl(r.Url), Icons.OpenInBrowser, tip: "在浏览器打开");
         open.Height = 34;
         btns.Children.Add(Ui.At(open, 0, 2));
         card.Children.Add(btns);
@@ -245,7 +253,7 @@ internal sealed class DetailPanel : Border
         }
 
         // 打开详情时自动检测一次（check_on_open 且未检测）
-        if (autoCheck && r.HealthStatus == "UNKNOWN")
+        if (autoCheck && r.HealthStatus == "UNKNOWN" && r.Provider != "ed2k")
         {
             // 用方向键快速翻过的行不检测：停留片刻仍是当前资源才检测
             await Task.Delay(600);
@@ -265,7 +273,7 @@ internal sealed class DetailPanel : Border
     private async Task Check()
     {
         var r = Current;
-        if (r == null || checking) return;
+        if (r == null || checking || r.Provider == "ed2k") return;
         SetChecking(true);
         // 成功时 CheckResource 会调用 Refresh 重建面板（重建时保持转圈），结束后停在新面板上
         await owner.CheckResource(r);

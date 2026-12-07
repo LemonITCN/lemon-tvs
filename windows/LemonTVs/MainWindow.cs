@@ -64,7 +64,12 @@ internal sealed class MainWindow : Window
     private readonly Dictionary<string, string> failedSources = new(StringComparer.Ordinal);
     private int expectedChannels = -1;
     private int resultLimit = 300;
+    /// <summary>当前分区：null 为全部，网盘 id，或 DownloadKey（下载分区）</summary>
     private string? filterProvider;
+    /// <summary>「下载」分区（磁力 / ED2K）的筛选键，不是网盘 id</summary>
+    private const string DownloadKey = "@download";
+    /// <summary>筛选前的结果条数（状态栏「共 X 条」）</summary>
+    private int totalCount;
     private bool suppressSelection;
     private int searchSeq;
     /// <summary>search.start 返回之前到达的搜索事件</summary>
@@ -316,7 +321,7 @@ internal sealed class MainWindow : Window
         return filterBar;
     }
 
-    /// <summary>「全部」+ 结果里出现过的网盘，按数量倒序；单选，只在界面过滤</summary>
+    /// <summary>「全部」+ 结果里出现过的网盘（按数量倒序）+ 最后的「下载」（磁力 / ED2K）；单选，只在界面过滤</summary>
     private void RebuildChips(List<Res> shown)
     {
         chips.Children.Clear();
@@ -326,17 +331,28 @@ internal sealed class MainWindow : Window
             return;
         }
         filterBar.Visibility = Visibility.Visible;
-        var counts = shown.GroupBy(r => r.Provider).Select(g => (g.Key, g.Count())).OrderByDescending(x => x.Item2).ThenBy(x => x.Key, StringComparer.Ordinal).ToList();
+        var counts = shown.Where(r => !r.IsDownload).GroupBy(r => r.Provider).Select(g => (g.Key, g.Count())).OrderByDescending(x => x.Item2).ThenBy(x => x.Key, StringComparer.Ordinal).ToList();
+        var downloads = shown.Count(r => r.IsDownload);
         chips.Children.Add(Chip(null, "全部", shown.Count));
         foreach (var (prov, n) in counts) chips.Children.Add(Chip(prov, Core.Provider(prov).Name, n));
-        if (filterProvider != null && counts.All(c => c.Key != filterProvider)) chips.Children.Add(Chip(filterProvider, Core.Provider(filterProvider).Name, 0));
+        if (filterProvider != null && filterProvider != DownloadKey && counts.All(c => c.Key != filterProvider)) chips.Children.Add(Chip(filterProvider, Core.Provider(filterProvider).Name, 0));
+        if (downloads > 0 || filterProvider == DownloadKey)
+        {
+            var dl = Chip(DownloadKey, "下载", downloads);
+            dl.ToolTip = "磁力 / ED2K 下载地址，用迅雷、qBittorrent 等下载工具打开";
+            chips.Children.Add(dl);
+        }
     }
+
+    /// <summary>分区名（状态栏用）</summary>
+    private static string FilterName(string f) => f == DownloadKey ? "下载" : Core.Provider(f).Name;
 
     private ToggleButton Chip(string? provider, string name, int count)
     {
         var b = Ui.Styled(new ToggleButton(), Styles.Chip);
         var sp = new StackPanel { Orientation = Orientation.Horizontal };
-        if (provider != null) sp.Children.Add(Ui.Margin(Ui.Dot(Core.Provider(provider).Color, 8), 0, 0, 6, 0));
+        // 下载分区的圆点用磁力的颜色
+        if (provider != null) sp.Children.Add(Ui.Margin(Ui.Dot(Core.Provider(provider == DownloadKey ? "magnet" : provider).Color, 8), 0, 0, 6, 0));
         sp.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center });
         sp.Children.Add(new TextBlock { Text = " " + count, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.7 });
         b.Content = sp;
@@ -347,6 +363,7 @@ internal sealed class MainWindow : Window
         {
             filterProvider = provider;
             Rebuild(keepAnchor: false);
+            UpdateStatus();
         };
         return b;
     }
@@ -506,7 +523,8 @@ internal sealed class MainWindow : Window
         menu.Items.Clear();
         menu.Items.Add(MenuItem("复制链接", Icons.Copy, () => CopyLink(r), "Ctrl+C"));
         menu.Items.Add(MenuItem("在浏览器打开", Icons.OpenInBrowser, () => Ui.OpenUrl(r.Url)));
-        menu.Items.Add(MenuItem("检测有效性", Icons.Shield, () => _ = CheckResource(r)));
+        // ED2K 没法检测；磁力的检测是向公共 Tracker 查做种人数
+        if (r.Provider != "ed2k") menu.Items.Add(MenuItem(r.Provider == "magnet" ? "查询做种人数" : "检测有效性", Icons.Shield, () => _ = CheckFromMenu(r)));
         var src = MenuItem("打开来源消息", Icons.Message, () => Ui.OpenUrl(r.SourceUrl));
         src.IsEnabled = r.SourceUrl.Length > 0;
         menu.Items.Add(src);
@@ -672,7 +690,12 @@ internal sealed class MainWindow : Window
             return;
         }
         var tgReturned = returnedSources.Count(s => s != "local");
-        var parts = new List<string> { "共 " + Fmt.Count(items.Count) + " 条" };
+        var parts = new List<string>
+        {
+            filterProvider == null
+                ? "共 " + Fmt.Count(items.Count) + " 条"
+                : "共 " + Fmt.Count(totalCount) + " 条（" + FilterName(filterProvider) + " " + Fmt.Count(items.Count) + " 条）",
+        };
         if (expectedChannels > 0) parts.Add("已返回 " + Math.Min(tgReturned, expectedChannels) + "/" + expectedChannels + " 个频道");
         else if (expectedChannels == 0) parts.Add("没有启用的频道");
         if (!searching && searchDone && searchId == null && tgReturned < expectedChannels) parts.Add("已取消");
@@ -903,7 +926,14 @@ internal sealed class MainWindow : Window
     {
         var sorted = all.Values.OrderByDescending(r => r.UpdatedAt, StringComparer.Ordinal).ThenBy(r => r.Id, StringComparer.Ordinal).Take(resultLimit).ToList();
         RebuildChips(sorted);
-        var shown = filterProvider == null ? sorted : sorted.Where(r => r.Provider == filterProvider).ToList();
+        totalCount = sorted.Count;
+        var shown = filterProvider switch
+        {
+            null => sorted,
+            // 下载分区：做种多的在前（没查到按 -1），再按更新时间倒序
+            DownloadKey => sorted.Where(r => r.IsDownload).OrderByDescending(r => r.Seeders ?? -1).ThenByDescending(r => r.UpdatedAt, StringComparer.Ordinal).ThenBy(r => r.Id, StringComparer.Ordinal).ToList(),
+            _ => sorted.Where(r => r.Provider == filterProvider).ToList(),
+        };
 
         var selected = list.SelectedItem as Res;
         Res? anchor = null;
@@ -975,7 +1005,7 @@ internal sealed class MainWindow : Window
             emptyState.Visibility = Visibility.Visible;
             emptyWelcome.Visibility = Visibility.Collapsed;
             emptyMessage.Visibility = Visibility.Visible;
-            emptyMessage.Text = searching ? "正在搜索…" : filterProvider != null ? "这个网盘没有结果" : "没有找到「" + query + "」";
+            emptyMessage.Text = searching ? "正在搜索…" : filterProvider == DownloadKey ? "没有下载地址" : filterProvider != null ? "这个网盘没有结果" : "没有找到「" + query + "」";
         }
     }
 
@@ -1042,6 +1072,9 @@ internal sealed class MainWindow : Window
         {
             var res = await Core.CallObj("resource.check", Json.O("id", r.Id));
             r.HealthStatus = res.Str("health_status", r.HealthStatus);
+            // 磁力：做种 / 下载中人数一起写回列表那一项
+            if (res.IntOrNull("seeders") is { } seeders) r.Seeders = seeders;
+            if (res.IntOrNull("leechers") is { } leechers) r.Leechers = leechers;
             InvalidateRows();
             if (ReferenceEquals(detail.Current, r)) detail.Refresh();
             return r.HealthStatus;
@@ -1051,6 +1084,15 @@ internal sealed class MainWindow : Window
             ShowToast(e.Message);
             return null;
         }
+    }
+
+    /// <summary>右键菜单的检测：结果用提示条告知</summary>
+    private async Task CheckFromMenu(Res r)
+    {
+        var st = await CheckResource(r);
+        if (st == null) return;
+        if (r.Provider == "magnet") ShowToast(st == "UNKNOWN" ? "查不到做种人数" : r.SwarmText ?? "查不到做种人数");
+        else ShowToast(st == "VALID" ? "链接有效" : st == "INVALID" ? "链接已失效" : "无法判断");
     }
 
     public void InvalidateRows()

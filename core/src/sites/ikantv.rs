@@ -65,6 +65,7 @@ impl Site for IkanTv {
                     page: "https://ikantvs.com/".into(),
                     date: item["datetime"].as_str().unwrap_or("").to_string(),
                     links,
+                    size: String::new(),
                 });
             }
             return Ok(out);

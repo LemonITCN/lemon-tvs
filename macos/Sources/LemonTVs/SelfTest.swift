@@ -183,6 +183,21 @@ final class SelfTest: NSObject, NSApplicationDelegate {
             pb.clearContents()
             if let saved { pb.setString(saved, forType: .string) }
         }
+
+        // 2b「下载」分区：磁力 / ED2K，做种多的在前
+        main.testSetFilter(MainWindowController.downloadKey)
+        waitIdle()
+        let dl = main.shownResources
+        snap(main.window!, "live-5-downloads")
+        if !dl.isEmpty {
+            main.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+            waitIdle(timeout: 25)
+            snap(main.window!, "live-6-download-detail")
+        }
+        let sortedBySeeders = zip(dl, dl.dropFirst()).allSatisfy { ($0.seeders ?? -1) >= ($1.seeders ?? -1) }
+        record("下载分区", !dl.isEmpty && dl.allSatisfy { $0.isDownload } && sortedBySeeders,
+               ["count": dl.count, "top": dl.prefix(5).map { ["title": $0.title, "seeders": $0.seeders ?? -1, "size": $0.size] }])
+        main.testSetFilter(nil)
         main.window?.orderOut(nil)
 
         // 3 设置各页读写

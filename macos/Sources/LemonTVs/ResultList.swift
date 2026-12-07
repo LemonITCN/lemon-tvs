@@ -95,8 +95,9 @@ final class ResultCell: NSTableCellView {
         var parts = [p.name, r.sourceLabel]
         let d = Fmt.day(r.updatedAt)
         if !d.isEmpty { parts.append(d) }
+        if !r.size.isEmpty { parts.append(r.size) }
         meta.stringValue = parts.joined(separator: " · ")
-        statusTag.set(r.health)
+        statusTag.set(r.health, swarm: r.swarmText)
         toolTip = r.title
     }
 }

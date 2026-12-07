@@ -44,6 +44,8 @@ pub struct Main {
     /// 与 store 同序的 (updated_at, id)
     order: RefCell<Vec<(String, String)>>,
     filter: gtk::CustomFilter,
+    sorted: gtk::SortListModel,
+    sorter: gtk::CustomSorter,
     pub selection: gtk::SingleSelection,
     pub list: gtk::ListView,
     chips: gtk::Box,
@@ -120,10 +122,20 @@ impl Main {
         let filter = gtk::CustomFilter::new(move |obj| {
             let Some(want) = f2.borrow().clone() else { return true };
             let id = obj.downcast_ref::<gtk::StringObject>().map(|s| s.string().to_string()).unwrap_or_default();
-            RESOURCES.with(|r| r.borrow().get(&id).map(|v| v.s("provider") == want).unwrap_or(false))
+            RESOURCES.with(|r| {
+                r.borrow().get(&id).map(|v| if want == util::DOWNLOAD_KEY { util::is_download(v) } else { v.s("provider") == want }).unwrap_or(false)
+            })
         });
         let filtered = gtk::FilterListModel::new(Some(store.clone()), Some(filter.clone()));
-        let selection = gtk::SingleSelection::new(Some(filtered));
+        // 「下载」分区：做种多的在前，再按更新时间倒序；其它分区不挂排序器，保持 store 的时间倒序
+        let sorter = gtk::CustomSorter::new(|a, b| {
+            let get = |o: &glib::Object| o.downcast_ref::<gtk::StringObject>().and_then(|s| resource(&s.string()));
+            let (Some(a), Some(b)) = (get(a), get(b)) else { return gtk::Ordering::Equal };
+            let (sa, sb) = (util::seeders(&a).unwrap_or(-1), util::seeders(&b).unwrap_or(-1));
+            sb.cmp(&sa).then_with(|| b.s("updated_at").cmp(a.s("updated_at"))).into()
+        });
+        let sorted = gtk::SortListModel::new(Some(filtered), None::<gtk::Sorter>);
+        let selection = gtk::SingleSelection::new(Some(sorted.clone()));
         selection.set_autoselect(false);
         selection.set_can_unselect(true);
         let factory = gtk::SignalListItemFactory::new();
@@ -274,6 +286,8 @@ impl Main {
             store,
             order: RefCell::new(Vec::new()),
             filter,
+            sorted,
+            sorter,
             selection,
             list,
             chips,
@@ -403,33 +417,42 @@ impl Main {
             title.set_markup(&util::highlight(r.s("title"), &q, p.accent, p.hl_bg));
             title.set_tooltip_text(Some(r.s("title")));
             let (pname, _, color) = util::provider(r.s("provider"));
-            meta.set_markup(&format!(
-                "<span foreground=\"{color}\">●</span> {} · {} · {}",
-                glib::markup_escape_text(&pname),
-                glib::markup_escape_text(&util::source_label(r.s("source"))),
-                glib::markup_escape_text(&util::short_date(r.s("updated_at")))
-            ));
+            let mut parts = vec![pname, util::source_label(r.s("source"))];
+            let day = util::short_date(r.s("updated_at"));
+            if !day.is_empty() {
+                parts.push(day);
+            }
+            if !r.s("size").is_empty() {
+                parts.push(r.s("size").to_string());
+            }
+            meta.set_markup(&format!("<span foreground=\"{color}\">●</span> {}", glib::markup_escape_text(&parts.join(" · "))));
             tag.remove_css_class("tag-valid");
             tag.remove_css_class("tag-invalid");
-            match r.s("health_status") {
-                "VALID" => {
-                    tag.set_text("有效");
-                    tag.add_css_class("tag-valid");
+            match util::health_tag_info(&r) {
+                Some((text, class)) => {
+                    tag.set_text(&text);
+                    if !class.is_empty() {
+                        tag.add_css_class(class);
+                    }
                     tag.set_visible(true);
                 }
-                "INVALID" => {
-                    tag.set_text("失效");
-                    tag.add_css_class("tag-invalid");
-                    tag.set_visible(true);
-                }
-                _ => tag.set_visible(false),
+                None => tag.set_visible(false),
             }
         });
     }
 
     fn row_menu(self: &Rc<Self>, row: &gtk::Box, id: &str, x: f64, y: f64) {
         let menu = gio::Menu::new();
-        for (label, action) in [("复制链接", "win.copy-link"), ("在浏览器打开", "win.open-link"), ("检测有效性", "win.check"), ("打开来源消息", "win.open-source")] {
+        let provider = resource(id).map(|r| r.s("provider").to_string()).unwrap_or_default();
+        let mut items = vec![("复制链接", "win.copy-link"), ("在浏览器打开", "win.open-link")];
+        // ED2K 不能检测；磁力检测是查做种人数
+        match provider.as_str() {
+            "ed2k" => {}
+            "magnet" => items.push(("查询做种人数", "win.check")),
+            _ => items.push(("检测有效性", "win.check")),
+        }
+        items.push(("打开来源消息", "win.open-source"));
+        for (label, action) in items {
             let it = gio::MenuItem::new(Some(label), None);
             it.set_action_and_target_value(Some(action), Some(&id.to_variant()));
             menu.append_item(&it);
@@ -470,7 +493,7 @@ impl Main {
                 }
             }),
         );
-        add("check", Rc::new(|m, id| m.check_resource(id)));
+        add("check", Rc::new(|m, id| m.check_resource_notify(id, true)));
         add(
             "open-source",
             Rc::new(|m, id| {
@@ -678,6 +701,11 @@ impl Main {
     }
 
     pub fn check_resource(self: &Rc<Self>, id: &str) {
+        self.check_resource_notify(id, false);
+    }
+
+    /// 检测有效性（磁力为查做种人数）；notify 为真时结果用底部提示告知（右键菜单）
+    pub fn check_resource_notify(self: &Rc<Self>, id: &str, notify: bool) {
         let w = Rc::downgrade(self);
         let idc = id.to_string();
         self.detail.set_checking(id, true);
@@ -685,29 +713,53 @@ impl Main {
             let Some(m) = w.upgrade() else { return };
             m.detail.set_checking(&idc, false);
             match r {
-                Ok(v) => m.update_health(&idc, v.s("health_status")),
+                Ok(v) => {
+                    let Some(nr) = m.update_health(&idc, &v) else { return };
+                    if notify {
+                        let st = nr.s("health_status");
+                        let text = if nr.s("provider") == "magnet" {
+                            if st == "UNKNOWN" { "查不到做种人数".to_string() } else { util::swarm_text(&nr).unwrap_or_default() }
+                        } else {
+                            match st {
+                                "VALID" => "链接有效",
+                                "INVALID" => "链接已失效",
+                                _ => "无法判断",
+                            }
+                            .to_string()
+                        };
+                        if !text.is_empty() {
+                            m.show_toast(&text);
+                        }
+                    }
+                }
                 Err(e) => m.show_toast(&e),
             }
         });
     }
 
-    pub fn update_health(self: &Rc<Self>, id: &str, status: &str) {
-        let changed = RESOURCES.with(|r| {
-            if let Some(v) = r.borrow_mut().get_mut(id) {
-                v["health_status"] = json!(status);
-                true
-            } else {
-                false
+    /// 把 resource.check 的结果（状态、磁力做种 / 下载中人数）写回列表那一项并刷新；返回更新后的资源
+    pub fn update_health(self: &Rc<Self>, id: &str, res: &Value) -> Option<Value> {
+        let nr = RESOURCES.with(|r| {
+            let mut map = r.borrow_mut();
+            let v = map.get_mut(id)?;
+            v["health_status"] = json!(if res.s("health_status").is_empty() { "UNKNOWN" } else { res.s("health_status") });
+            for k in ["seeders", "leechers"] {
+                if let Some(n) = res[k].as_i64() {
+                    v[k] = json!(n);
+                }
             }
-        });
-        if changed {
-            if let Some(pos) = self.order.borrow().iter().position(|(_, x)| x == id) {
-                self.store.items_changed(pos as u32, 1, 1);
-            }
-            if self.detail.current() == Some(id.to_string()) {
-                detail::update_health(self, status);
-            }
+            Some(v.clone())
+        })?;
+        if let Some(pos) = self.order.borrow().iter().position(|(_, x)| x == id) {
+            self.store.items_changed(pos as u32, 1, 1);
         }
+        if self.st.borrow().filter.as_deref() == Some(util::DOWNLOAD_KEY) {
+            self.sorter.changed(gtk::SorterChange::Different);
+        }
+        if self.detail.current() == Some(id.to_string()) {
+            detail::update_health(self, &nr);
+        }
+        Some(nr)
     }
 
     // ---------- 最近搜索 ----------
@@ -1029,7 +1081,13 @@ impl Main {
         if st.query.is_empty() {
             parts.push("就绪".to_string());
         } else {
-            parts.push(format!("共 {total} 条"));
+            match st.filter.as_deref() {
+                Some(f) => {
+                    let name = if f == util::DOWNLOAD_KEY { "下载".to_string() } else { util::provider(f).0 };
+                    parts.push(format!("共 {total} 条（{name} {} 条）", self.sorted.n_items()));
+                }
+                None => parts.push(format!("共 {total} 条")),
+            }
             if st.channels_total > 0 {
                 parts.push(format!("已返回 {}/{} 个频道", st.tg_done.min(st.channels_total), st.channels_total));
             } else if st.searching {
@@ -1057,47 +1115,79 @@ impl Main {
     // ---------- 筛选条 ----------
     fn set_filter(&self, p: Option<String>) {
         self.st.borrow_mut().filter = p.clone();
+        let download = p.as_deref() == Some(util::DOWNLOAD_KEY);
         FILTER_CELL.with(|c| {
             if let Some(c) = c.borrow().as_ref() {
                 *c.borrow_mut() = p;
             }
         });
         self.filter.changed(gtk::FilterChange::Different);
+        self.sorted.set_sorter(if download { Some(&self.sorter) } else { None });
+    }
+
+    /// 自测用：切换分区（None 为全部）
+    pub fn set_filter_key(self: &Rc<Self>, key: Option<&str>) {
+        self.set_filter(key.map(String::from));
+        self.rebuild_chips();
+        self.update_status();
+    }
+
+    /// 自测用：当前列表里显示的资源（按显示顺序）
+    pub fn shown_resources(&self) -> Vec<Value> {
+        (0..self.sorted.n_items())
+            .filter_map(|i| self.sorted.item(i).and_then(|o| o.downcast::<gtk::StringObject>().ok()).and_then(|s| resource(&s.string())))
+            .collect()
     }
 
     fn rebuild_chips(self: &Rc<Self>) {
         util::clear(&self.chips);
+        // 网盘按 provider 各一个，磁力 / ED2K 合成最后的「下载」
         let mut counts: HashMap<String, usize> = HashMap::new();
+        let mut downloads = 0usize;
         RESOURCES.with(|r| {
             for v in r.borrow().values() {
-                *counts.entry(v.s("provider").to_string()).or_default() += 1;
+                if util::is_download(v) {
+                    downloads += 1;
+                } else {
+                    *counts.entry(v.s("provider").to_string()).or_default() += 1;
+                }
             }
         });
-        let total: usize = counts.values().sum();
+        let total: usize = counts.values().sum::<usize>() + downloads;
         self.filterbar.set_visible(total > 0);
         let mut list: Vec<(String, usize)> = counts.into_iter().collect();
         list.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         let cur = self.st.borrow().filter.clone();
-        let mk = |label_markup: String, value: Option<String>| {
+        let mk = |label_markup: String, value: Option<String>, tip: Option<&str>| {
             let b = gtk::ToggleButton::new();
             b.add_css_class("chip");
             let l = gtk::Label::new(None);
             l.set_markup(&label_markup);
             b.set_child(Some(&l));
             b.set_active(cur == value);
+            b.set_tooltip_text(tip);
             let w = Rc::downgrade(self);
             b.connect_clicked(move |_| {
                 if let Some(m) = w.upgrade() {
                     m.set_filter(value.clone());
                     m.rebuild_chips();
+                    m.update_status();
                 }
             });
             self.chips.append(&b);
         };
-        mk(format!("全部 {total}"), None);
+        mk(format!("全部 {total}"), None, None);
         for (p, n) in list {
             let (name, _, color) = util::provider(&p);
-            mk(format!("<span foreground=\"{color}\">●</span> {} {n}", glib::markup_escape_text(&name)), Some(p));
+            mk(format!("<span foreground=\"{color}\">●</span> {} {n}", glib::markup_escape_text(&name)), Some(p), None);
+        }
+        if downloads > 0 {
+            let (_, _, color) = util::provider("magnet");
+            mk(
+                format!("<span foreground=\"{color}\">●</span> 下载 {downloads}"),
+                Some(util::DOWNLOAD_KEY.to_string()),
+                Some("磁力 / ED2K 下载地址，用迅雷、qBittorrent 等下载工具打开"),
+            );
         }
     }
 

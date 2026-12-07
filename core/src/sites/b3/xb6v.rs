@@ -20,7 +20,9 @@ static ITEM: LazyLock<Selector> = LazyLock::new(|| Selector::parse("ul#post_cont
 static ITEM_A: LazyLock<Selector> = LazyLock::new(|| Selector::parse("h2 a[href]").unwrap());
 static ITEM_DATE: LazyLock<Selector> = LazyLock::new(|| Selector::parse(".info_date").unwrap());
 static D_TITLE: LazyLock<Selector> = LazyLock::new(|| Selector::parse("#content h1, .mainleft h1").unwrap());
-static D_BODY: LazyLock<Selector> = LazyLock::new(|| Selector::parse("#post_content, .post_content, .context, body").unwrap());
+/// 正文区，按优先级逐个找（写成一个组合选择器会按文档顺序先命中 body）
+static D_BODY: LazyLock<Vec<Selector>> =
+    LazyLock::new(|| ["#post_content", ".post_content", ".context", "body"].iter().map(|x| Selector::parse(x).unwrap()).collect());
 static D_A: LazyLock<Selector> = LazyLock::new(|| Selector::parse("a[href]").unwrap());
 
 struct Item {
@@ -109,8 +111,17 @@ fn parse_detail(html: &str, it: &Item) -> Option<Hit> {
     let doc = Html::parse_document(html);
     let title = doc.select(&D_TITLE).next().map(|h| squash(&h.text().collect::<String>())).filter(|t| !t.is_empty());
     let title = title.unwrap_or_else(|| it.title.clone());
-    let body = doc.select(&D_BODY).next()?;
-    let text = body.text().collect::<Vec<_>>().join("\n");
+    let body = D_BODY.iter().find_map(|sel| doc.select(sel).next())?;
+    // 正文里夹着 <script> / <style>，只取看得见的文字
+    let text = body
+        .descendants()
+        .filter_map(|n| {
+            let t = n.value().as_text()?;
+            let parent = n.parent().and_then(|p| p.value().as_element().map(|e| e.name()));
+            (!matches!(parent, Some("script" | "style"))).then(|| t.to_string())
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     let hrefs: Vec<String> = body.select(&D_A).filter_map(|a| a.value().attr("href")).map(|h| h.trim().to_string()).collect();
     let note: String = squash(&text).chars().take(500).collect();
     let mut h = Hit::new(&title, &note, &it.url, &text, &hrefs);

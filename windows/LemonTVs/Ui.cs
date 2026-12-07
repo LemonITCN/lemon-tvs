@@ -103,15 +103,19 @@ internal static class Ui
         new() { Width = size, Height = size, Fill = Theme.Brush(Theme.Parse(color)), VerticalAlignment = VerticalAlignment.Center };
 
     /// <summary>状态标签：有效=绿、失效=红；未检测返回 null</summary>
-    public static Border? StatusTag(string status)
+    /// <summary>状态标签；swarm 为磁力的做种文字（「做种 N」/「无人做种」），有时代替有效 / 失效</summary>
+    public static Border? StatusTag(string status, string? swarm = null)
     {
         string text, key;
         switch (status)
         {
             case "VALID": text = "有效"; key = Theme.K.Accent; break;
             case "INVALID": text = "失效"; key = Theme.K.Danger; break;
-            default: return null;
+            default:
+                if (swarm == null) return null;
+                text = ""; key = Theme.K.Accent; break;
         }
+        if (swarm != null) text = swarm;
         var t = new TextBlock { Text = text, FontSize = 11.5 };
         t.SetResourceReference(TextBlock.ForegroundProperty, key);
         var b = new Border { CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1), Padding = new Thickness(5, 0, 5, 1), Child = t, VerticalAlignment = VerticalAlignment.Center };

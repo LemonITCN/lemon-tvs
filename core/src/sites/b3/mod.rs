@@ -104,6 +104,9 @@ mod tests {
                 updated_at: String::new(),
                 health_status: "UNKNOWN".into(),
                 health_checked_at: None,
+                size: String::new(),
+                seeders: None,
+                leechers: None,
             };
             let s = crate::checker::probe(&r);
             out.lock().unwrap().push(s);

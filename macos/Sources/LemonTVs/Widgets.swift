@@ -254,13 +254,14 @@ final class TagView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func set(_ status: String) {
+    func set(_ status: String, swarm: String? = nil) {
         self.status = status
         switch status {
         case "VALID": text = "有效"; color = Theme.accent
         case "INVALID": text = "失效"; color = Theme.invalid
         default: text = ""
         }
+        if let swarm { text = swarm }
         isHidden = text.isEmpty
         invalidateIntrinsicContentSize()
         needsDisplay = true

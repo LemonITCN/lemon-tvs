@@ -49,9 +49,17 @@ pub struct Resource {
     /// UNKNOWN / VALID / INVALID
     pub health_status: String,
     pub health_checked_at: Option<String>,
+    /// 文件大小（来源网站给的，如「1.75 GB」；网盘一般为空）
+    #[serde(default)]
+    pub size: String,
+    /// 磁力的做种 / 下载中人数（向公共 Tracker 查到的；没查过为 null）
+    #[serde(default)]
+    pub seeders: Option<i64>,
+    #[serde(default)]
+    pub leechers: Option<i64>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Candidate {
     pub title: String,
     pub note: String,
@@ -62,6 +70,7 @@ pub struct Candidate {
     pub source: String,
     pub source_url: String,
     pub discovered_at: String,
+    pub size: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -106,6 +115,9 @@ fn row_resource(r: &Row) -> rusqlite::Result<Resource> {
         updated_at: r.get("updated_at")?,
         health_status: r.get("health_status")?,
         health_checked_at: r.get("health_checked_at")?,
+        size: r.get("size")?,
+        seeders: r.get("seeders")?,
+        leechers: r.get("leechers")?,
     })
 }
 
@@ -154,6 +166,17 @@ impl Db {
             CREATE TABLE IF NOT EXISTS deliveries(id TEXT PRIMARY KEY,resource_id TEXT NOT NULL,status TEXT NOT NULL,url TEXT,password TEXT,message TEXT,created_at TEXT NOT NULL);",
         )
         .map_err(e)?;
+        // 2026-12：下载类资源（磁力 / ED2K）的大小与做种人数
+        for col in ["size TEXT NOT NULL DEFAULT ''", "seeders INTEGER", "leechers INTEGER"] {
+            let name = col.split(' ').next().unwrap();
+            let has: bool = conn
+                .prepare("SELECT 1 FROM pragma_table_info('resources') WHERE name=?1")
+                .and_then(|mut st| st.exists(params![name]))
+                .unwrap_or(false);
+            if !has {
+                conn.execute(&format!("ALTER TABLE resources ADD COLUMN {col}"), []).map_err(e)?;
+            }
+        }
         let db = Db { conn: Mutex::new(conn), key };
         // 2026-12：默认频道从 8 个扩到 100 多个，老用户升级时补上新增的（用户删过的不会再加回来：只补一次）
         if db.get_setting("initialized").is_some() && db.get_setting("channels_v2").is_none() {
@@ -309,14 +332,15 @@ impl Db {
         for x in list {
             let id = resource_id(&x.provider, &x.share_id);
             let _ = tx.execute(
-                "INSERT INTO resources(id,title,note,url,password,provider,share_id,source,source_url,discovered_at,updated_at)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?10)
+                "INSERT INTO resources(id,title,note,url,password,provider,share_id,source,source_url,discovered_at,updated_at,size)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?10,?11)
                  ON CONFLICT(provider,share_id) DO UPDATE SET title=excluded.title,note=excluded.note,source=excluded.source,
                    source_url=excluded.source_url,
+                   size=CASE WHEN excluded.size<>'' THEN excluded.size ELSE resources.size END,
                    password=CASE WHEN excluded.password<>'' THEN excluded.password ELSE resources.password END,
                    updated_at=CASE WHEN excluded.note<>resources.note OR excluded.url<>resources.url THEN excluded.updated_at ELSE resources.updated_at END,
                    url=excluded.url",
-                params![id, x.title, x.note, x.url, x.password, x.provider, x.share_id, x.source, x.source_url, x.discovered_at],
+                params![id, x.title, x.note, x.url, x.password, x.provider, x.share_id, x.source, x.source_url, x.discovered_at, x.size],
             );
             ids.push(id);
         }
@@ -359,6 +383,15 @@ impl Db {
         let _ = c.execute(
             "UPDATE resources SET health_status=?1,health_checked_at=?2 WHERE id=?3",
             params![status, now_iso(), id],
+        );
+    }
+
+    /// 写回磁力的做种人数和据此得出的状态
+    pub fn set_swarm(&self, id: &str, status: &str, seeders: i64, leechers: i64) {
+        let c = self.conn.lock().unwrap();
+        let _ = c.execute(
+            "UPDATE resources SET health_status=?1,health_checked_at=?2,seeders=?3,leechers=?4 WHERE id=?5",
+            params![status, now_iso(), seeders, leechers, id],
         );
     }
 
