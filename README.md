@@ -26,6 +26,7 @@
 | Ubuntu 22.04+ / Debian 12+ | `lemon-tvs_<版本>_amd64.deb` / `_arm64.deb` |
 | Fedora / openSUSE 等 | `lemon-tvs-<版本>-1.x86_64.rpm` / `.aarch64.rpm` |
 | 其他 Linux（需 GTK 4.6+） | `LemonTVs-<版本>-linux-<架构>.tar.gz`，解压后运行 `install.sh` |
+| 无桌面的 Linux（树莓派 3B 起、香橙派、NAS、服务器） | `lemon-tvs-<版本>-linux-aarch64-headless.tar.gz` / `-x86_64-headless.tar.gz`，见下文「无头版」 |
 
 macOS 版用自签名证书签名，第一次打开请在「访达」里右键 LemonTVs →「打开」。
 
@@ -75,6 +76,20 @@ gh secret set LEMON_TVS_RELEASE_SIGNING_KEY -R LemonITCN/lemon-tvs < ~/.lemon-tv
 **HTTP**：在 设置 → MCP 里打开「HTTP 服务」，地址 `http://127.0.0.1:17321/mcp`，请求头 `Authorization: Bearer <令牌>`。只监听本机。
 
 工具：`search_resources`、`get_resource`、`get_link`、`get_delivery`、`list_deliveries`、`check_link`、`parse_share_links`、`list_channels`、`add_channel`、`remove_channel`、`set_channel_enabled`、`test_channel`、`reset_channels`、`get_settings`、`update_settings`、`list_drives`、`configure_drive`、`test_drive`、`search_history`、`clear_search_history`、`index_stats`、`clear_index`、`list_sites`、`set_site_enabled`、`app_info`、`check_update`。
+
+## 无头版（树莓派、香橙派、服务器）
+
+一个静态链接的 `lemon-tvs`（64 位 ARM / x86_64，不依赖 GTK 与 glibc 版本），常驻运行，在局域网里用浏览器打开 Web 端，界面与桌面客户端一样。
+
+```bash
+tar -xzf lemon-tvs-*-linux-aarch64-headless.tar.gz
+```
+
+```bash
+cd lemon-tvs-*-headless && ./lemon-tvs
+```
+
+在交互菜单里「开启 Web 端」（设访问密码）、「装成开机自启的系统服务」，然后浏览器打开菜单里显示的地址（默认端口 17320）。也可以直接用命令：`lemon-tvs web on`、`sudo ./lemon-tvs install-service`、`lemon-tvs serve`（前台运行）。说明见 [docs/web.md](docs/web.md)。
 
 ## 命令行
 

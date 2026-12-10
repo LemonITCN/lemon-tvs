@@ -5,6 +5,7 @@
 #   macos    LemonTVs.app（Swift + AppKit，arm64 + x86_64 通用）→ 固定自签名证书签名 → DMG，离屏自测
 #   windows  LemonTVs（WPF .NET Framework 4.8）x64 / ARM64 安装包与免安装 zip
 #   linux    GTK 4 界面（Ubuntu 22.04 容器里编译，glibc 2.35 / GTK 4.6 起可用）x86_64 / aarch64 的 deb、rpm、tar.gz，装包测试
+#   headless 无头版（Alpine 里 musl 静态编译，内嵌 Web 端，docs/web.md）x86_64 / aarch64 的 tar.gz，在 Debian 12 里起服务测 Web 端
 #   release  汇总、SHA256SUMS 与发布签名 SHA256SUMS.sig、创建 GitHub Release
 #
 # Secrets（仓库里没有任何密钥；维护者本机备份在 ~/.lemon-tvs-secrets/）：
@@ -284,10 +285,42 @@ jobs:
           if-no-files-found: error
           retention-days: 5
 
+  headless:
+    name: Linux 无头版（${{ matrix.arch }}）
+    needs: [version, core]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      V: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: 编译与打包（Alpine 容器，musl 静态）
+        run: |
+          docker run --rm -v "$PWD":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e CARGO_TERM_COLOR=never -e CARGO_TARGET_DIR=/w/target-alpine rust:1-alpine sh -euc '
+            apk add -q build-base file
+            scripts/build-headless.sh --version "'"$V"'"
+            chown -R "$HOST_UID:$HOST_GID" /w/dist /w/target-alpine'
+          ls -la dist
+      - name: Web 端测试（Debian 12，不装任何依赖）
+        run: |
+          docker run --rm -v "$PWD":/w -w /w debian:12-slim bash scripts/test-headless.sh "dist/lemon-tvs-${V}-linux-${{ matrix.arch }}-headless.tar.gz" "$V"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pkg-headless-${{ matrix.arch }}
+          path: dist/*-headless.tar.gz
+          if-no-files-found: error
+          retention-days: 5
+
   release:
     name: 发布 Release
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [version, macos, windows, linux]
+    needs: [version, macos, windows, linux, headless]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -308,7 +341,7 @@ jobs:
           cd dist
           ls -la
           n=$(ls | wc -l)
-          [ "$n" -eq 11 ] || { echo "::error::安装包数量不对（应为 11：1 DMG + 4 Windows + 6 Linux），实际 ${n}"; exit 1; }
+          [ "$n" -eq 13 ] || { echo "::error::安装包数量不对（应为 13：1 DMG + 4 Windows + 6 Linux + 2 Linux 无头版），实际 ${n}"; exit 1; }
           sha256sum * | LC_ALL=C sort -k2 > SHA256SUMS
           cat SHA256SUMS
           # 客户端在线更新要用的每个安装包都必须在清单里，文件名与 core/src/update/mod.rs 的 package_name 一致
@@ -317,7 +350,8 @@ jobs:
                    "LemonTVs-${V}-windows-x64-portable.zip" "LemonTVs-${V}-windows-arm64-portable.zip" \
                    "LemonTVs-${V}-linux-x86_64.tar.gz" "LemonTVs-${V}-linux-aarch64.tar.gz" \
                    "lemon-tvs_${V}_amd64.deb" "lemon-tvs_${V}_arm64.deb" \
-                   "lemon-tvs-${V}-1.x86_64.rpm" "lemon-tvs-${V}-1.aarch64.rpm"; do
+                   "lemon-tvs-${V}-1.x86_64.rpm" "lemon-tvs-${V}-1.aarch64.rpm" \
+                   "lemon-tvs-${V}-linux-x86_64-headless.tar.gz" "lemon-tvs-${V}-linux-aarch64-headless.tar.gz"; do
             grep -qF "  ${f}" SHA256SUMS || { echo "::error::清单里没有安装包 ${f}"; exit 1; }
           done
       - name: Rust（发布签名工具）
@@ -347,6 +381,7 @@ jobs:
             echo "| Ubuntu 22.04+ / Debian 12+ | lemon-tvs_${V}_amd64.deb、_arm64.deb |"
             echo "| Fedora / openSUSE 等 | lemon-tvs-${V}-1.x86_64.rpm、.aarch64.rpm |"
             echo "| 其他 Linux（需已装 GTK 4.6+） | LemonTVs-${V}-linux-x86_64.tar.gz、-aarch64.tar.gz |"
+            echo "| 无桌面的 Linux（树莓派、香橙派、NAS、服务器；浏览器访问 Web 端） | lemon-tvs-${V}-linux-aarch64-headless.tar.gz、-x86_64-headless.tar.gz |"
             echo
             echo "macOS 版使用自签名证书，首次打开请在「访达」里右键 LemonTVs →「打开」。"
             echo

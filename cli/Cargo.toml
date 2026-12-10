@@ -1,6 +1,6 @@
 [package]
 name = "lemon-tvs-cli"
-description = "柠檬影视库命令行与 MCP 服务（stdio）"
+description = "柠檬影视库命令行、MCP 服务（stdio）与无头版（Web 端、交互菜单、系统服务）"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,4 +11,9 @@ path = "src/main.rs"
 
 [dependencies]
 lemon-tvs-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

@@ -108,6 +108,7 @@ fn package_names() {
     assert_eq!(package_name(KIND_INSTALLER, "v1.0.17", "x86_64"), "LemonTVs-1.0.17-windows-x64-setup.exe");
     assert_eq!(package_name(KIND_PORTABLE, "1.0.17", "aarch64"), "LemonTVs-1.0.17-windows-arm64-portable.zip");
     assert_eq!(package_name(KIND_TARBALL, "1.0.17", "aarch64"), "LemonTVs-1.0.17-linux-aarch64.tar.gz");
+    assert_eq!(package_name(KIND_HEADLESS, "1.0.17", "aarch64"), "lemon-tvs-1.0.17-linux-aarch64-headless.tar.gz");
     assert_eq!(package_name(KIND_DEB, "1.0.17", "x86_64"), "lemon-tvs_1.0.17_amd64.deb");
     assert_eq!(package_name(KIND_RPM, "1.0.17", "aarch64"), "lemon-tvs-1.0.17-1.aarch64.rpm");
     assert_eq!(package_name(KIND_DEB, "1.0.17", "riscv64"), "");
@@ -152,6 +153,14 @@ fn install_kind_detection() {
     touch(&l.join("lemon-tvs"));
     let i = detect(&l.join("LemonTVs"), "linux", &none).unwrap();
     assert_eq!((i.kind.as_str(), i.target.clone()), (KIND_TARBALL, l.clone()));
+    // 无头版：只有 lemon-tvs；只有官方无头版程序才认，开发版与图形版里的命令行不认
+    let h = t.join("opt/lemon-tvs");
+    touch(&h.join("lemon-tvs"));
+    assert!(detect_with(&h.join("lemon-tvs"), "linux", &none, false).is_err());
+    let i = detect_with(&h.join("lemon-tvs"), "linux", &none, true).unwrap();
+    assert_eq!((i.kind.as_str(), i.target.clone()), (KIND_HEADLESS, h.clone()));
+    assert_eq!(detect_with(&l.join("lemon-tvs"), "linux", &none, true).unwrap().kind, KIND_TARBALL);
+    assert_eq!(detect_with(Path::new("/usr/bin/lemon-tvs"), "linux", &dpkg, true).unwrap().kind, KIND_DEB);
     let _ = std::fs::remove_dir_all(t);
 }
 

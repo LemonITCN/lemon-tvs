@@ -1,7 +1,7 @@
 # 界面规范（三端统一）
 
 三端各用原生控件实现同一套布局：macOS Swift + AppKit，Windows C# + WPF（.NET Framework 4.8），Linux Rust + GTK 4（4.6 起）。
-**不用 WebView、不用 Electron / Qt / Flutter**；尽量少的第三方依赖，常驻内存越小越好。业务逻辑全部调内核（docs/api.md），界面不自己发网络请求。
+**不用 WebView、不用 Electron / Qt / Flutter**（无头版的 Web 端是另一回事：浏览器访问，布局与交互照 macOS 客户端，见 docs/web.md）；尽量少的第三方依赖，常驻内存越小越好。业务逻辑全部调内核（docs/api.md），界面不自己发网络请求。
 
 风格要求：清爽、专业、不花哨；图标用系统图标（SF Symbols / Segoe Fluent·MDL2 / GTK 符号图标），不用 emoji；不堆说明小字，必要的说明放在悬停提示里。
 

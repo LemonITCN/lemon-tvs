@@ -7,11 +7,12 @@
 //! - installer（Windows）：静默运行安装程序，再打开 LemonTVs.exe。
 //! - portable（Windows zip）：解压到程序目录旁边的临时目录 → 检查 → 整个目录换掉。
 //! - tarball（Linux）：解压到安装目录里的临时目录 → 检查 → 替换 LemonTVs 与 lemon-tvs。
+//! - headless（Linux 无头版）：同上，只替换 lemon-tvs；不重新打开（系统服务由 systemd 拉起）。
 //!
 //! 任何一步失败都保留原程序（检查都在临时目录里做，换的时候失败就改回去），原因写进 `<数据目录>/logs/update.log` 与
 //! `<数据目录>/update/last.json`，并照样重新打开（旧的）LemonTVs。
 
-use super::{sha256_file, source, write_atomic, UpdateResult, DIR_NAME, HELPER_PREFIX, KIND_APP, KIND_INSTALLER, KIND_PORTABLE, KIND_TARBALL, LOCK, MANIFEST, RESULT, STAGE_PREFIX};
+use super::{sha256_file, source, write_atomic, UpdateResult, DIR_NAME, HELPER_PREFIX, KIND_APP, KIND_INSTALLER, KIND_HEADLESS, KIND_PORTABLE, KIND_TARBALL, LOCK, MANIFEST, RESULT, STAGE_PREFIX};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -176,7 +177,8 @@ impl Helper {
             KIND_APP => self.install_app(),
             KIND_INSTALLER => self.run_installer(),
             KIND_PORTABLE => self.replace_dir(),
-            KIND_TARBALL => self.replace_tarball(),
+            KIND_TARBALL => self.replace_tarball(&["LemonTVs", "lemon-tvs"]),
+            KIND_HEADLESS => self.replace_tarball(&["lemon-tvs"]),
             k => Err(format!("替换程序不支持安装方式 {k}")),
         }
     }
@@ -220,22 +222,21 @@ impl Helper {
         r
     }
 
-    /// Linux tar.gz：解压到安装目录里的临时目录，检查后替换 LemonTVs 与 lemon-tvs（换到一半失败就改回去）
-    fn replace_tarball(&self) -> Result<(), String> {
+    /// Linux tar.gz：解压到安装目录里的临时目录，检查后替换 names（图形版 LemonTVs 与 lemon-tvs，无头版只有 lemon-tvs；换到一半失败就改回去）
+    fn replace_tarball(&self, names: &[&str]) -> Result<(), String> {
         let stage = self.stage_in(&self.target)?;
         let r = (|| {
             let unpacked = stage.join("new");
             extract(&self.package, &unpacked)?;
             let root = single_root(&unpacked);
-            let names = ["LemonTVs", "lemon-tvs"];
-            for n in names {
+            for &n in names {
                 if !root.join(n).is_file() {
                     return Err(format!("安装包里没有 {n}"));
                 }
             }
             check_cli_version(&root.join("lemon-tvs"), &self.version)?;
             let mut done: Vec<&str> = vec![];
-            for n in names {
+            for &n in names {
                 let cur = self.target.join(n);
                 let old = stage.join(format!("{n}.old"));
                 let step = std::fs::rename(&cur, &old).and_then(|_| {

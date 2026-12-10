@@ -1,11 +1,30 @@
-//! lemon-tvs 命令行：MCP 服务（stdio / HTTP）与常用操作。与图形界面共用同一个数据目录。
+//! lemon-tvs 命令行：MCP 服务（stdio / HTTP）、常用操作与无头版（Web 端、交互菜单、系统服务，docs/web.md）。
+//! 与图形界面共用同一个数据目录。
+
+mod menu;
+mod service;
+mod web;
 
 use serde_json::{json, Value};
+use std::io::IsTerminal;
 use std::process::ExitCode;
 
 const HELP: &str = "柠檬影视库命令行
 
 用法：lemon-tvs [--data-dir 目录] <命令> [参数]
+      在终端里不带参数运行进入交互菜单
+
+无头版（树莓派、NAS、服务器）：
+  serve                       前台常驻运行：Web 端、MCP HTTP、每天检查更新（系统服务运行的就是它）
+  web                         显示 Web 端状态与访问地址
+  web on [--port 端口] [--password-stdin]
+                              开启 Web 端（还没有访问密码时先设置）
+  web off                     关闭 Web 端
+  web password [--password-stdin]
+                              修改访问密码
+  web port <端口>              修改 Web 端端口（默认 17320）
+  install-service             装成开机自启的系统服务（Linux systemd，需要 sudo）
+  uninstall-service           卸载系统服务（数据目录保留）
 
 命令：
   mcp                         以 stdio 方式运行 MCP 服务（给 AI 客户端用）
@@ -35,7 +54,8 @@ fn main() -> ExitCode {
         }
     }
     let cmd = args.first().cloned().unwrap_or_default();
-    if cmd.is_empty() || cmd == "help" || cmd == "-h" || cmd == "--help" {
+    let menu = cmd.is_empty() && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    if (cmd.is_empty() && !menu) || cmd == "help" || cmd == "-h" || cmd == "--help" {
         print!("{HELP}");
         return ExitCode::SUCCESS;
     }
@@ -53,6 +73,25 @@ fn main() -> ExitCode {
         println!("LemonTVs {}", lemon_tvs_core::VERSION);
         return ExitCode::SUCCESS;
     }
+    // 系统服务的安装与卸载以 root 运行，不打开（root 的）数据库
+    if cmd == "install-service" || cmd == "uninstall-service" {
+        let r = if cmd == "install-service" {
+            service::install().map(|u| {
+                println!("已装成系统服务 {}（以用户 {u} 运行），开机自动启动", service::NAME);
+                println!("程序在 {}，命令 lemon-tvs 已指向它", service::installed_exe().display());
+                println!("用 {u} 账号运行 lemon-tvs 进菜单开启 Web 端；查看日志：journalctl -u {} -f", service::NAME);
+            })
+        } else {
+            service::uninstall().map(|_| println!("已卸载系统服务（数据目录保留）"))
+        };
+        return match r {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let core = match lemon_tvs_core::init(data_dir.as_deref().map(std::path::Path::new)) {
         Ok(c) => c,
         Err(e) => {
@@ -60,6 +99,10 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if menu {
+        menu::run(core);
+        return ExitCode::SUCCESS;
+    }
     let rest = &args[1..];
     let flag = |name: &str| rest.iter().position(|a| a == name).and_then(|i| rest.get(i + 1)).cloned();
     let has = |name: &str| rest.iter().any(|a| a == name);
@@ -95,6 +138,14 @@ fn main() -> ExitCode {
         }
     };
     match cmd.as_str() {
+        "serve" => web::serve(core),
+        "web" => match menu::web_cmd(core, rest) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        },
         "mcp" => {
             lemon_tvs_core::mcp::run_stdio(core);
             ExitCode::SUCCESS

@@ -1026,7 +1026,10 @@ name = "lemon-tvs-cli"
 version = "1.0.0"
 dependencies = [
  "lemon-tvs-core",
+ "libc",
+ "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

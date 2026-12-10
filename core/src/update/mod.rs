@@ -28,6 +28,11 @@ pub const KIND_PORTABLE: &str = "portable";
 pub const KIND_TARBALL: &str = "tarball";
 pub const KIND_DEB: &str = "deb";
 pub const KIND_RPM: &str = "rpm";
+/// 无头版（只有命令行 lemon-tvs，常驻运行 serve 提供 Web 端；docs/web.md）
+pub const KIND_HEADLESS: &str = "headless";
+
+/// 这个程序是不是官方无头版（CI 编无头版时设环境变量 LEMON_TVS_HEADLESS=1）
+pub const HEADLESS_BUILD: bool = option_env!("LEMON_TVS_HEADLESS").is_some();
 
 pub const DIR_NAME: &str = "update";
 pub const MANIFEST: &str = "verified.json";
@@ -58,6 +63,7 @@ pub fn package_name(kind: &str, ver: &str, arch: &str) -> String {
         KIND_TARBALL => format!("LemonTVs-{ver}-linux-{arch}.tar.gz"),
         KIND_DEB => format!("lemon-tvs_{ver}_{deb}.deb"),
         KIND_RPM => format!("lemon-tvs-{ver}-1.{arch}.rpm"),
+        KIND_HEADLESS => format!("lemon-tvs-{ver}-linux-{arch}-headless.tar.gz"),
         _ => String::new(),
     }
 }
@@ -84,6 +90,11 @@ fn exe_name(os: &str, base: &str) -> String {
 
 /// 按程序位置判断安装方式。`exe` 可以是界面程序，也可以是命令行 lemon-tvs。
 pub fn detect(exe: &Path, os: &str, dpkg_list: &Path) -> Result<Install, String> {
+    detect_with(exe, os, dpkg_list, HEADLESS_BUILD)
+}
+
+/// `headless`：当前程序是官方无头版。无头版只认它自己（不在 /usr/bin、目录里没有界面程序）
+pub fn detect_with(exe: &Path, os: &str, dpkg_list: &Path, headless: bool) -> Result<Install, String> {
     let dir = exe.parent().ok_or("找不到程序目录")?.to_path_buf();
     match os {
         "macos" => {
@@ -125,6 +136,9 @@ pub fn detect(exe: &Path, os: &str, dpkg_list: &Path) -> Result<Install, String>
             }
             let ui = dir.join("LemonTVs");
             let cli = dir.join("lemon-tvs");
+            if headless && !ui.is_file() && cli.is_file() {
+                return Ok(Install { kind: KIND_HEADLESS.into(), target: dir, relaunch: PathBuf::new(), cli });
+            }
             if !ui.is_file() || !cli.is_file() {
                 return Err("安装目录里没有 LemonTVs 与 lemon-tvs（开发版），不能在线更新".into());
             }
@@ -355,7 +369,7 @@ impl Service {
         } else if p.action == "restart" {
             let dir = match inst.kind.as_str() {
                 KIND_APP | KIND_PORTABLE => inst.target.parent().map(Path::to_path_buf),
-                KIND_TARBALL => Some(inst.target.clone()),
+                KIND_TARBALL | KIND_HEADLESS => Some(inst.target.clone()),
                 _ => None, // 安装程序自己处理位置与权限
             };
             if let Some(d) = dir {
@@ -664,7 +678,8 @@ impl Service {
             args.push(k.into());
             args.push(v);
         }
-        if relaunch {
+        // 无头版不重新打开：系统服务由 systemd 拉起，前台运行的由用户再运行
+        if relaunch && p.install.kind != KIND_HEADLESS {
             args.push("--relaunch".into());
             args.push(p.install.relaunch.to_string_lossy().into_owned());
         }
