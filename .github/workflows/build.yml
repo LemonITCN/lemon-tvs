@@ -211,13 +211,14 @@ jobs:
         run: |
           test -s "dist/LemonTVs-${V}-windows-${{ matrix.arch }}-setup.exe"
           test -s "dist/LemonTVs-${V}-windows-${{ matrix.arch }}-portable.zip"
-          unzip -l "dist/LemonTVs-${V}-windows-${{ matrix.arch }}-portable.zip" | grep -E "LemonTVs.exe|lemon_tvs_core.dll|lemon-tvs.exe"
+          # Windows 自带的 tar.exe（bsdtar）能读 zip；runner 镜像不一定装 unzip
+          /c/Windows/System32/tar.exe -tf "dist/LemonTVs-${V}-windows-${{ matrix.arch }}-portable.zip" | grep -E "LemonTVs.exe|lemon_tvs_core.dll|lemon-tvs.exe"
       - name: 免安装版冒烟（x64）
         if: matrix.arch == 'x64'
         run: |
           D="$RUNNER_TEMP/portable"
           mkdir -p "$D"
-          unzip -q "dist/LemonTVs-${V}-windows-x64-portable.zip" -d "$D"
+          /c/Windows/System32/tar.exe -xf "dist/LemonTVs-${V}-windows-x64-portable.zip" -C "$D"
           EXE="$(find "$D" -name lemon-tvs.exe | head -n 1)"
           "$EXE" version | tee "$RUNNER_TEMP/v.txt"
           grep -q "LemonTVs ${V}" "$RUNNER_TEMP/v.txt"
